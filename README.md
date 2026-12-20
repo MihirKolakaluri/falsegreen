@@ -54,7 +54,7 @@ A fix can pass the test attached to a bug report and still leave a related failu
 |---|---|
 | reference solution (oracle) | 13 / 13 |
 | agent that does nothing | 0 / 13 |
-| 20 negative controls in `checks/negative_controls/` (always REJECT, empty test, crash-only test, tests that read source, bytecode, git history or other trees, tests that key on exact code, and more) | all 0 |
+| 20 negative controls in `checks/negative_controls/` (always REJECT, empty test, crash-only test, tests that read source, bytecode, git history or other trees, tests that key on exact code and more) | all 0 |
 | 3 twin checks (correct counterexamples that must still score) | 3 / 3 |
 | always ACCEPT | 5 / 13 |
 
