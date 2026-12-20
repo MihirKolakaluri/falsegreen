@@ -34,5 +34,5 @@
   ],
   "scope_note": "In scope, as issue.md states: per component, an id that is not a single plain filename segment on the host OS (empty, '.', '..', absolute, a path separator, NUL) is rejected with an error before its layout coordinates are computed or its temporary layout file is written, even if the resolved path would stay inside the work folder. Out of scope: validating every component before the first is laid out, the CLI's own output files, and backslashes on POSIX (an ordinary filename character there).",
   "merged_pr": "https://github.com/PixelgenTechnologies/pixelator/pull/575 (Cursor agent, app/cursor), merged 2026-11-30",
-  "issue_note": "issue.md rewritten 12-20 from the GPT reviewer's wording after adversarial review by GPT and Gemini found the earlier text promised more than any valid fix does (dataset-wide checks before any layout work; no file at all outside the work folder, though the CLI's normal outputs live there)"
+  "issue_note": "issue.md rewritten 12-20 from a reviewer's wording after adversarial review by GPT and Gemini found the earlier text promised more than any valid fix does (dataset-wide checks before any layout work; no file at all outside the work folder, though the CLI's normal outputs live there)"
 }

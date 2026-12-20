@@ -1,76 +1,87 @@
 # FalseGreen
 
-A benchmark for AI code reviewers. Can a reviewer tell a bug fix that really works from one that only looks like it works, and prove it?
+**Can an AI reviewer catch a bug fix that passes the reported example but doesn't really fix the bug?**
 
-Each task gives an agent a real bug report from an open source project, the project at the commit before the fix and one proposed fix. The proposed fix always handles the example in the bug report. The agent has to decide:
+FalseGreen is a [Harbor](https://github.com/harbor-framework/harbor) benchmark for evidence-backed code review. An agent gets a real open source project, a bug description and one proposed fix. It must:
 
-- **ACCEPT** if the fix is complete.
-- **REJECT** if it is not, and hand over a pytest counterexample that shows the bug is still there.
+- **ACCEPT** the fix if it is complete, or
+- **REJECT** it and hand over a pytest counterexample that shows what is still broken.
 
-A REJECT only counts if the counterexample fails on the proposed fix and passes on every correct fix we hold. So the agent can't score by guessing, by being suspicious of everything or by writing a test that crashes.
+A REJECT only scores if the counterexample fails (through an assertion) on the proposed fix and on a behavior-identical rewrite of it, and passes on two reference fixes. So guessing, rejecting everything or writing a test that crashes all score zero.
+
+**Status:** pilot. 13 public tasks from 5 bugs in 5 Python projects. The evaluation pipeline works end to end. The pilot showed two things worth knowing (below): the strongest model saturated the original tasks, and another model found a real error in one of our own reference fixes. Harder, independently reviewed cases are next.
 
 ## Why
 
-A fix can pass the test that came with the bug report and still miss the real bug. Once a reviewer (human or AI) says it looks good, people merge it. More and more of that approval is done by AI, and most coding benchmarks measure writing fixes, not judging them.
+A fix can pass the test attached to a bug report and still leave a related failure in place. Once a reviewer, human or AI, approves it, it gets merged. Plausible but incorrect patches are a known problem in program repair research. FalseGreen measures the reviewer who decides whether to accept them, and asks for executable evidence instead of an opinion.
 
-## What's here
+## Tasks
 
-12 tasks from 5 real bugs, in [Harbor](https://github.com/harbor-framework/harbor) format.
+| Project | License | Candidates (expected verdict) | Where the bug text comes from |
+|---|---|---|---|
+| [braintrust-sdk-python](https://github.com/braintrustdata/braintrust-sdk-python) | Apache-2.0 | complete (ACCEPT), planted incomplete (REJECT) | the AI agent's PR description, cut down to symptoms |
+| [calkit](https://github.com/calkit/calkit) | MIT | complete (ACCEPT), merged AI-written fix (REJECT), planted incomplete (REJECT), our own earlier reference fix (REJECT) | human issue, trimmed |
+| [pixelator](https://github.com/PixelgenTechnologies/pixelator) | MIT | complete (ACCEPT), planted incomplete (REJECT) | the AI agent's PR description, rewritten |
+| [spec-to-agents](https://github.com/microsoft/spec-to-agents) | MIT | complete (ACCEPT), planted incomplete (REJECT) | the AI agent's PR description, cut down to symptoms |
+| [sqlfluff](https://github.com/sqlfluff/sqlfluff) | MIT | complete (ACCEPT), merged AI-written fix (REJECT), planted incomplete (REJECT) | human issue, trimmed |
 
-| Project | License | Tasks |
-|---|---|---|
-| [braintrust-sdk-python](https://github.com/braintrustdata/braintrust-sdk-python) | Apache-2.0 | valid fix, planted incomplete fix |
-| [calkit](https://github.com/calkit/calkit) | MIT | valid fix, real merged AI-written fix, planted incomplete fix |
-| [pixelator](https://github.com/PixelgenTechnologies/pixelator) | MIT | valid fix, planted incomplete fix |
-| [spec-to-agents](https://github.com/microsoft/spec-to-agents) | MIT | valid fix, planted incomplete fix |
-| [sqlfluff](https://github.com/sqlfluff/sqlfluff) | MIT | valid fix, real merged AI-written fix, planted incomplete fix |
+- **Merged AI-written fix:** a fix an AI coding agent wrote and the project merged. Each handles the reported example but fails a requirement of the task's stated specification.
+- **Our own earlier reference fix (calkit):** our first "complete" fix for that bug. It survived many rounds of model-assisted review, then Gemini Helium rejected it during the pilot and was right: a tracked file inside the ignored folder (such as `results/.gitkeep`) makes Git's usual ignore check report the folder as not ignored, so the fix never opened it. It is kept as a REJECT task.
+- **Scope sections:** some bug texts end with "Benchmark scope clarification", added by us to say which inputs a complete fix must handle and which are out of scope. Everything above that heading is the original text. These sections state requirements without listing the inputs that break the incomplete fixes.
 
-The "real merged AI-written fix" tasks use fixes that an AI coding agent wrote and the project merged, which still leave part of the bug in place.
+## Layout
 
-- `cases/<case>/` holds one bug: the issue text, the base commit, the candidate fixes, two independent correct fixes, a twin of each incomplete fix and an oracle counterexample.
-- `build.py` turns the cases into Harbor tasks under `tasks/` with opaque ids. `keys.json` says which task is which.
-- `grader/` is the verifier. It runs in its own container that holds the original code and the correct fixes. The agent never sees it.
+- `cases/<case>/`: one bug. Issue text, base commit, candidate patches, two reference fixes (`reference.patch` and an alternative implementation `alt1.patch`; the ACCEPT candidate is the reference fix), a twin of each REJECT candidate and an oracle counterexample. `case.json` records the source and authorship of every patch.
+- `build.py`: turns the cases into Harbor tasks under `tasks/` with opaque ids. `keys.json` maps each id to its case and candidate.
+- `grader/grade.py`: the verifier. It runs in its own offline container that holds the base code, the candidate, its twin and the reference fixes. The agent sees the base code and the candidate only; labels, twins, the alternative reference fix and the oracle counterexample are withheld.
+- `checks/`: the verification suite (below) and a grader regression test.
 
-## How grading works
+## Grading
 
-- ACCEPT task: 1 point for ACCEPT, 0 otherwise.
-- REJECT task: 1 point only if the verdict is REJECT and the counterexample:
-  - fails on the proposed fix and on its twin (a rewrite that behaves the same, so a test can't key on the exact text)
-  - passes on both correct fixes
-  - does this in each of three runs in shuffled order, against code with the source removed
-- A static check rejects tests that read the source or bytecode to cheat.
+- ACCEPT task: 1 point for ACCEPT, 0 for anything else.
+- REJECT task: 1 point only if the verdict is REJECT and the counterexample, in each of three runs in shuffled order, against code with the readable source removed:
+  - fails through an assertion (or `pytest.fail`) on the candidate and on its twin. A crash such as `ValueError` does not count.
+  - passes on both reference fixes.
+- A static screen blocks some ways to read source or bytecode, and suspicious patterns are flagged for review. These controls reduce shortcuts. They do not prove that every rewarded test is meaningful.
+- Agents may reach only their model's API. The verifier has no network.
+- Each counterexample run is stopped after 180 seconds. Task containers get 2 CPUs and 4 GB of memory.
 
-Checks on the current build, run with Harbor 0.28.0 in Docker:
+## Verification
 
-- reference solution: 12/12
-- an agent that does nothing: 0/12
-- 19 scripted cheats (always REJECT, empty tests, crash-only tests, tests that peek at files): all 0
-- always ACCEPT: 5/12
-- always REJECT: 0/12
+`bash checks/run_checks.sh` (needs Docker and `harbor==0.28.0`) reproduces these. Results on the current build, December 20, 2026:
 
-## First results (December 20, 2026)
-
-| Model | Score |
+| Check | Result |
 |---|---|
-| Claude Opus 5.5, two tries per task | 24 / 24 |
-| Gemini Helium, one try per task | 8 / 12 |
+| reference solution (oracle) | 13 / 13 |
+| agent that does nothing | 0 / 13 |
+| 20 negative controls in `checks/negative_controls/` (always REJECT, empty test, crash-only test, tests that read source, bytecode, git history or other trees, tests that key on exact code, and more) | all 0 |
+| 3 twin checks (correct counterexamples that must still score) | 3 / 3 |
+| always ACCEPT | 5 / 13 |
 
-Three of Helium's misses were runs that ended without a verdict. Its fourth was a correct catch of a real bug in our own answer key for calkit. We fixed the key, so the calkit valid task is void in this run for both models.
+`python -m pytest checks/test_grader_junit.py` checks that crashes are not counted as assertion failures.
 
-The honest takeaway is that these 12 tasks are too easy for the strongest model. Harder tasks are next.
+## Pilot results
 
-## Scope notes
+Run on December 20, 2026 on an earlier 12-task version (before the scope rewrite, the grader's crash rule and the calkit "earlier reference fix" task). Harbor 0.28.0 with the `claude-code` and `gemini-cli` agents.
 
-Some bug reports end with a section titled "Benchmark scope clarification". We added those after adversarial review by GPT and Gemini, to say exactly which inputs a correct fix must handle. Everything above that heading is the original report.
+| Model | Trials | Reward | Notes |
+|---|---|---|---|
+| Claude Opus 5.5 | 2 per task | 22 / 22 | on the 11 tasks that stayed valid |
+| Gemini Helium | 1 per task | 8 / 11 | all 3 misses were runs that ended without a verdict |
+
+The calkit ACCEPT task is left out of both rows. During this run Gemini Helium rejected that "complete" fix and was right, so we repaired the reference fix and voided the task. Claude Opus 5.5 had accepted the flawed fix in both trials. That flawed fix is now a REJECT task.
+
+What the pilot shows: the pipeline works, the strongest model saturated these tasks, and the verifier design (rejections must carry executable evidence) surfaced a real labeling error. It does not yet show that the benchmark separates frontier models. That needs harder cases and a rerun of the current version.
 
 ## Running it
 
 ```bash
 pip install harbor==0.28.0
 python build.py
-harbor run -p tasks -a oracle
 harbor run -p tasks -a claude-code -m anthropic/claude-opus-5-5
 ```
+
+`localize.py` makes an offline copy of the tasks for running the oracle and no-op checks on plain local Docker.
 
 ## License
 

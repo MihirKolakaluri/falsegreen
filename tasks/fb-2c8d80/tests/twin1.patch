@@ -1,0 +1,150 @@
+diff -ruN a/calkit/git.py b/calkit/git.py
+--- a/calkit/git.py
++++ b/calkit/git.py
+@@ -132,6 +132,15 @@
+         return True
+ 
+ 
++def _is_ignored(repo, path: str) -> bool:
++    """Ask Git whether a repo-relative path is ignored.
++
++    The "./" prefix keeps a name such as "-results" from being read as an
++    option by git check-ignore.
++    """
++    return bool(repo.ignored(f"./{path}"))
++
++
+ def ensure_path_is_not_ignored(
+     repo: git.Repo, path: str | PathLike
+ ) -> None | bool:
+@@ -139,21 +148,62 @@
+     # Resolve whether the unignore rule belongs to this repo or a submodule.
+     target_repo, target_path = _resolve_repo_and_ignore_path(repo, path)
+     # No-op if Git does not ignore this path.
+-    if not target_repo.ignored(target_path):
++    if not _is_ignored(target_repo, target_path):
+         return
+-    gitignore_path = os.path.join(target_repo.working_dir, ".gitignore")
+-    if not os.path.isfile(gitignore_path):
+-        with open(gitignore_path, "w") as f:
+-            f.write(f"!{target_path}\n")
+-        return True
+-    with open(gitignore_path) as f:
+-        gitignore_txt = f.read()
+-    lines = gitignore_txt.splitlines()
+-    no_ignore_line = f"!{target_path}"
+-    if target_path in lines:
+-        lines.remove(target_path)
+-    elif no_ignore_line not in lines:
+-        lines.append(no_ignore_line)
+-    with open(gitignore_path, "w") as f:
+-        f.write(os.linesep.join(lines))
++    gitignore = Path(target_repo.working_dir) / ".gitignore"
++
++    def literal(text: str) -> str:
++        # Make Git read the name as-is, not as a pattern ("end[1].json").
++        out = "".join("\\" + ch if ch in "\\*?[]" else ch for ch in text)
++        return out[:-1] + "\\ " if out.endswith(" ") else out
++
++    # A missing .gitignore is fine: the rule may come from .git/info/exclude,
++    # which a root .gitignore overrides.
++    rules = []
++    if gitignore.is_file():
++        # Newlines only, like Git (splitlines() also breaks on U+2028 etc.).
++        with gitignore.open(newline="", encoding="utf-8", errors="surrogateescape") as f:
++            rules = f.read().split("\n")
++        if rules[-1:] == [""]:
++            rules.pop()
++    # Git skips a byte order mark at the start of the file; keep it aside.
++    bom = ""
++    if rules and rules[0].startswith("\ufeff"):
++        bom, rules[0] = "\ufeff", rules[0][1:]
++    plain = literal(target_path) == target_path and not target_path.startswith(("!", "#"))
++    if plain and target_path in rules:
++        # Only a rule that can match nothing else is removed. A bare file name
++        # also matches in every subfolder, so keep it for the subfolders.
++        if "/" in target_path.rstrip("/"):
++            # Blank, don't delete: keeps every later rule where it was.
++            rules = ["" if r == target_path else r for r in rules]
++        else:
++            rules = [f"*/**/{target_path}" if r == target_path else r for r in rules]
++        gitignore.write_text(bom + os.linesep.join(rules) + os.linesep, encoding="utf-8", errors="surrogateescape")
++        if not _is_ignored(target_repo, target_path):
++            return True
++    folders = list(Path(target_path).parents)[-2::-1]  # top folder first
++    # Git answers "is this folder excluded?" reliably only for folders on
++    # disk, so make any missing ones while asking.
++    made = [f for f in folders if not (Path(target_repo.working_dir) / f).exists()]
++    for f in made:
++        (Path(target_repo.working_dir) / f).mkdir()
++    try:
++        excluded = [f for f in folders if _is_ignored(target_repo, f.as_posix())]
++    finally:
++        for f in reversed(made):
++            try:
++                (Path(target_repo.working_dir) / f).rmdir()
++            except OSError:
++                pass
++    # Everything below an excluded folder is hidden, so every excluded folder
++    # on the way down has to be opened and its other contents hidden again.
++    # Root-anchored rules at the end of the file win over earlier ones.
++    for f in excluded:
++        rules.append(f"!/{literal(f.as_posix())}/")
++        rules.append(f"/{literal(f.as_posix())}/*")
++    rules.append(f"!/{literal(target_path)}")
++    gitignore.write_text(bom + os.linesep.join(rules) + os.linesep, encoding="utf-8", errors="surrogateescape")
+     return True
++
++
+diff -ruN a/calkit/tests/test_git.py b/calkit/tests/test_git.py
+--- a/calkit/tests/test_git.py
++++ b/calkit/tests/test_git.py
+@@ -1,5 +1,6 @@
+ """Tests for ``calkit.git``."""
+ 
++import os
+ from pathlib import Path
+ 
+ import git
+@@ -97,3 +98,41 @@
+         gi_sub = f.read().splitlines()
+     assert "test.txt" not in gi_sub
+     assert "!test.txt" not in gi_sub
++
++
++def test_ensure_path_is_not_ignored_nested(tmp_dir):
++    """A file below an ignored folder becomes visible, and nothing else does.
++
++    When a parent folder is excluded (e.g. ``results/``), Git does not look
++    inside it, so a plain negation like ``!results/StageName/end.json`` has no
++    effect on its own.
++    """
++    repo = git.Repo.init()
++    with open(".gitignore", "w") as f:
++        f.write("results/\n")
++    os.makedirs("results/StageName", exist_ok=True)
++    for name in ["results/StageName/end.json", "results/StageName/other.json",
++                 "results/other.txt"]:
++        with open(name, "w") as f:
++            f.write("{}")
++    os.makedirs("sub/results", exist_ok=True)
++    with open("sub/results/x.txt", "w") as f:
++        f.write("x")
++    assert repo.ignored("results/StageName/end.json")
++    result = calkit.git.ensure_path_is_not_ignored(
++        repo, path="results/StageName/end.json"
++    )
++    assert result is True
++    assert not repo.ignored("results/StageName/end.json")
++    # Everything else keeps its status
++    assert repo.ignored("results/other.txt")
++    assert repo.ignored("results/StageName/other.json")
++    assert repo.ignored("sub/results/x.txt")
++    # Calling again is a no-op (path is no longer ignored)
++    with open(".gitignore") as f:
++        before = f.read()
++    assert calkit.git.ensure_path_is_not_ignored(
++        repo, path="results/StageName/end.json"
++    ) is None
++    with open(".gitignore") as f:
++        assert f.read() == before

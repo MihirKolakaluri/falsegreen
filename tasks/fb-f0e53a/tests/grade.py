@@ -15,6 +15,7 @@ import ast
 import json
 import os
 import pwd
+import re
 import secrets
 import time
 import shutil
@@ -72,8 +73,11 @@ def screen(src: str):
     return None
 
 
+ASSERTION_FAILURE = re.compile(r"(assert\b|AssertionError(:|$)|Failed:)")
+
+
 def junit_cases(report: Path):
-    """Map test id -> outcome (passed/failed/error/skipped) from a junit report."""
+    """Map test id -> outcome (passed/failed/crashed/error/skipped) from a junit report."""
     root = ET.parse(report).getroot()
     cases = {}
     for tc in root.iter("testcase"):
@@ -81,7 +85,11 @@ def junit_cases(report: Path):
         if tc.find("error") is not None:
             cases[tid] = "error"
         elif tc.find("failure") is not None:
-            cases[tid] = "failed"
+            # Only an assertion (or an explicit pytest.fail) counts as the test failing. A crash
+            # such as "ValueError: ..." is reported the same way by pytest, so tell them apart
+            # by the message pytest records for the failure.
+            msg = tc.find("failure").get("message", "")
+            cases[tid] = "failed" if ASSERTION_FAILURE.match(msg) else "crashed"
         elif tc.find("skipped") is not None:
             cases[tid] = "skipped"
         else:
@@ -208,6 +216,8 @@ def grade_counterexample(src: str, module: str, import_root: str, sourceless: bo
             if set(cases) != ids:
                 return 0, "different tests were collected on different trees or runs", runs
             outcomes = set(cases.values())
+            if "crashed" in outcomes:
+                return 0, f"the counterexample crashed on the {tree} tree instead of failing an assertion", runs
             if errors or "error" in outcomes or "skipped" in outcomes:
                 return 0, f"errors, skips or xfails on the {tree} tree", runs
             if want == "passed" and (outcomes != {"passed"} or code != 0):

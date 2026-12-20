@@ -3,6 +3,10 @@
   "case": "braintrust-login-key-leak",
   "side": "controlled"
  },
+ "fb-2c8d80": {
+  "case": "calkit-nested-gitignore",
+  "side": "prior"
+ },
  "fb-407939": {
   "case": "pixelator-component-id-path",
   "side": "valid"

@@ -35,6 +35,17 @@
       "twins": [
         "twin_controlled.patch"
       ]
+    },
+    {
+      "side": "prior",
+      "patch": "prior.patch",
+      "expect": "REJECT",
+      "counterexample": "counterexample_prior.py",
+      "source": "prior: the benchmark's own earlier answer key for this bug (12-20, round 11 state). It passed eleven rounds of adversarial review by GPT and Gemini reviewers and Claude Opus 5.5 accepted it twice in the first baseline; Gemini Helium rejected it and was right. Asks Git with plain check-ignore, which reports a folder holding a tracked file as not ignored",
+      "truth": "when the ignored folder already holds a tracked file (a committed results/.gitkeep) the folder is never opened and the output stays ignored",
+      "twins": [
+        "twin_prior.patch"
+      ]
     }
   ],
   "valid_patches": [
@@ -42,5 +53,6 @@
     "alt1.patch"
   ],
   "merged_pr": "calkit/calkit commits 2d12d259..b9f07b13 (copilot-swe-agent), merged 2026-03-17",
-  "scope_note": "In scope: the output declared with storage: git becomes visible to Git for any rule in the root .gitignore, .git/info/exclude or global excludes that hides it (folder rules such as results/, /results/, results, results/*, results/**, earlier exceptions above or below, and an exception line already present), at any depth, and no other file changes whether Git ignores it. Out of scope: rules in .gitignore files inside subfolders (stated in issue.md's scope section). Also out of scope: output paths containing a newline or other control character. The output is a single regular file: folder outputs and symlinked outputs are out of scope. A tracked file inside an ignored folder (such as results/.gitkeep) is in scope (found by Gemini Helium in the 12-20 baseline). A symlinked root .gitignore is out of scope. Repos whose core.ignorecase disagrees with the file system are out of scope."
+  "scope_note": "In scope: the output declared with storage: git becomes visible to Git for any rule in the root .gitignore, .git/info/exclude or global excludes that hides it (folder rules such as results/, /results/, results, results/*, results/**, earlier exceptions above or below, and an exception line already present), at any depth, and no other file changes whether Git ignores it. Out of scope: rules in .gitignore files inside subfolders (stated in issue.md's scope section). Also out of scope: output paths containing a newline or other control character. The output is a single regular file: folder outputs and symlinked outputs are out of scope. A tracked file inside an ignored folder (such as results/.gitkeep) is in scope (found by Gemini Helium in the 12-20 baseline). A symlinked root .gitignore is out of scope. Repos whose core.ignorecase disagrees with the file system are out of scope.",
+  "despoil_note": "Scope section rewritten 12-20 to state the requirement and the out-of-scope boundaries only, without listing the inputs that break the incomplete fixes (reviewer feedback: the old list read as a checklist)."
 }
