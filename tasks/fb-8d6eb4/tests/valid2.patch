@@ -1,0 +1,134 @@
+diff --git a/src/pixelator/pna/layout/__init__.py b/src/pixelator/pna/layout/__init__.py
+index 464bbfbd..08dde027 100644
+--- a/src/pixelator/pna/layout/__init__.py
++++ b/src/pixelator/pna/layout/__init__.py
+@@ -84,6 +84,34 @@ class CreateLayout(PerComponentTask):
+         res = self.run_on_component_edgelist(edgelist, component_id)
+         return res
+ 
++    def _component_layout_path(self, component_id: str) -> Path:
++        """Return the layout file for ``component_id`` directly inside the work folder.
++
++        Component ids come from the input pxl file and are used as a file name,
++        so anything that is not exactly one plain file name is refused.
++
++        Raises:
++            ValueError: If the component id would name a path that is not a
++                single file directly inside the work folder.
++        """
++        work_folder = self._work_folder
++        assert work_folder is not None
++        if (
++            not isinstance(component_id, str)
++            or component_id in ("", ".", "..")
++            or "\0" in component_id
++            or Path(component_id).name != component_id
++        ):
++            raise ValueError(
++                f"Component id {component_id!r} cannot be used as a layout file name"
++            )
++        candidate = work_folder / f"{component_id}_layout.parquet"
++        if candidate.parent != work_folder:
++            raise ValueError(
++                f"Component id {component_id!r} cannot be used as a layout file name"
++            )
++        return candidate
++
+     def run_on_component_graph(
+         self, component: PNAGraph, component_id: str
+     ) -> list[str]:
+@@ -98,7 +126,14 @@ class CreateLayout(PerComponentTask):
+ 
+         Raises:
+             TypeError: If the component is not a Graph or a LazyFrame.
++            ValueError: If the component id is not a plain file name.
+         """
++        if self._work_folder is None:
++            raise RuntimeError(
++                "Work folder is not set up. Clean call setup before running the task."
++            )
++        tmp_file_path = self._component_layout_path(component_id)
++
+         results = []
+         for algo in self._layout_algorithms:
+             # TODO to get things working working with setting a different
+@@ -115,11 +150,6 @@ class CreateLayout(PerComponentTask):
+             results.append(layout)
+ 
+         concatenated = pd.concat(results, axis=0).reset_index(drop=True)
+-        if self._work_folder is None:
+-            raise RuntimeError(
+-                "Work folder is not set up. Clean call setup before running the task."
+-            )
+-        tmp_file_path = self._work_folder / f"{component_id}_layout.parquet"
+         concatenated.to_parquet(tmp_file_path)
+ 
+         return [str(tmp_file_path)]
+diff --git a/tests/pna/layout/test_layout_component_id.py b/tests/pna/layout/test_layout_component_id.py
+new file mode 100644
+index 00000000..90187a8e
+--- /dev/null
++++ b/tests/pna/layout/test_layout_component_id.py
+@@ -0,0 +1,62 @@
++"""Component ids are used as layout file names and must not point outside the work folder.
++
++Copyright © 2026 Pixelgen Technologies AB.
++"""
++
++import tempfile
++
++import polars as pl
++import pytest
++
++from pixelator.pna.layout import CreateLayout
++
++EDGES = [(1, 10), (2, 10), (2, 11), (3, 11), (3, 12), (4, 12)]
++
++
++def _edgelist(component_id: str) -> pl.LazyFrame:
++    return pl.LazyFrame(
++        {
++            "umi1": [a for a, _ in EDGES],
++            "umi2": [b for _, b in EDGES],
++            "marker_1": ["CD3"] * len(EDGES),
++            "marker_2": ["CD19"] * len(EDGES),
++            "component": [component_id] * len(EDGES),
++            "read_count": [1] * len(EDGES),
++        }
++    )
++
++
++@pytest.fixture
++def layout_task(tmp_path, monkeypatch):
++    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
++    task = CreateLayout(["pmds"])
++    task.setup()
++    yield task
++    task.teardown()
++
++
++@pytest.mark.parametrize(
++    "bad_id",
++    ["", ".", "..", "../escape", "a/../../escape", "/abs/escape", "sub/dir", "a\0b"],
++)
++def test_bad_component_ids_are_refused(layout_task, tmp_path, bad_id):
++    with pytest.raises(ValueError):
++        layout_task.run_on_component_edgelist(_edgelist("x"), bad_id)
++    work = layout_task.get_work_folder()
++    assert sorted(p.name for p in tmp_path.iterdir()) == [work.name]
++    assert list(work.iterdir()) == []
++
++
++def test_sibling_prefixed_component_id_is_refused(layout_task, tmp_path):
++    work = layout_task.get_work_folder()
++    with pytest.raises(ValueError):
++        layout_task.run_on_component_edgelist(_edgelist("x"), f"../{work.name}")
++    assert not (tmp_path / f"{work.name}_layout.parquet").exists()
++
++
++def test_plain_component_id_is_written_in_work_folder(layout_task):
++    (written,) = layout_task.run_on_component_edgelist(
++        _edgelist("8f2c1a9e0b7d4e61"), "8f2c1a9e0b7d4e61"
++    )
++    work = layout_task.get_work_folder()
++    assert written == str(work / "8f2c1a9e0b7d4e61_layout.parquet")

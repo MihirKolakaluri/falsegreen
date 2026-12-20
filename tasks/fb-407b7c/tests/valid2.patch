@@ -1,0 +1,71 @@
+diff --git a/src/spec_to_agents/utils/display.py b/src/spec_to_agents/utils/display.py
+index af1e7e6..f2ba070 100644
+--- a/src/spec_to_agents/utils/display.py
++++ b/src/spec_to_agents/utils/display.py
+@@ -8,7 +8,7 @@
+     FunctionResultContent,
+ )
+ from rich.align import Align
+-from rich.console import Console
++from rich.console import Console, Group, RenderableType
+ from rich.markdown import Markdown
+ from rich.panel import Panel
+ from rich.prompt import Prompt
+@@ -317,6 +317,26 @@ def _get_agent_color(executor_id: str) -> str:
+     return "white"
+ 
+ 
++def _tool_result_renderable(value: object) -> RenderableType:
++    """
++    Turn a tool result into something Rich can render inside a panel.
++
++    Non-string results are pretty-printed as highlighted JSON. Strings are shown
++    as-is, truncated to 500 characters for readability.
++    """
++    if isinstance(value, str):
++        if len(value) > 500:
++            return value[:500] + f"... [dim](truncated, {len(value)} chars total)[/dim]"
++        return value
++    return Syntax(
++        json.dumps(value, indent=2, ensure_ascii=False),
++        "json",
++        theme="monokai",
++        line_numbers=False,
++        background_color="default",
++    )
++
++
+ def display_agent_run_update(
+     event: AgentRunUpdateEvent,
+     last_executor: str | None,
+@@ -428,25 +448,13 @@ def display_agent_run_update(
+             continue
+         printed_tool_results.add(result.call_id)
+ 
+-        # Format result for display
+-        result_text = result.result
+-        if not isinstance(result_text, str):
+-            result_display = Syntax(
+-                json.dumps(result_text, indent=2, ensure_ascii=False),
+-                "json",
+-                theme="monokai",
+-                line_numbers=False,
+-                background_color="default",
+-            )
+-        else:
+-            # Truncate very long results for readability
+-            if len(result_text) > 500:
+-                result_text = result_text[:500] + f"... [dim](truncated, {len(result_text)} chars total)[/dim]"
+-            result_display = result_text
+-
+         console.print(
+             Panel(
+-                f"[bold]Call ID:[/bold] [dim]{result.call_id}[/dim]\n\n{result_display}",
++                Group(
++                    f"[bold]Call ID:[/bold] [dim]{result.call_id}[/dim]",
++                    "",
++                    _tool_result_renderable(result.result),
++                ),
+                 title=f"[{agent_color}]Tool Result[/{agent_color}]",
+                 border_style="dim",
+                 padding=(0, 1),

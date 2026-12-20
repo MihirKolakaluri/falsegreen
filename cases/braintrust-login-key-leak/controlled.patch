@@ -1,0 +1,33 @@
+--- a/py/src/braintrust/logger.py
++++ b/py/src/braintrust/logger.py
+@@ -838,9 +838,12 @@
+                 # try again with `force_login=True`.
+                 def check_updated_param(varname, arg, orig):
+                     if arg is not None and orig is not None and arg != orig:
+-                        raise Exception(
+-                            f"Re-logging in with different {varname} ({arg}) than original ({orig}). To force re-login, pass `force_login=True`"
+-                        )
++                        message = f"Re-logging in with different {varname} ({arg}) than original ({orig}). To force re-login, pass `force_login=True`"
++                        # Never echo API keys in the error message.
++                        for secret_value in (api_key, self.login_token):
++                            if secret_value:
++                                message = message.replace(secret_value, "<redacted>")
++                        raise Exception(message)
+ 
+                 sanitized_api_key = HTTPConnection.sanitize_token(api_key) if api_key else None
+                 check_updated_param("app_url", app_url, self.app_url)
+--- a/py/src/braintrust/test_logger_caching.py
++++ b/py/src/braintrust/test_logger_caching.py
+@@ -283,8 +283,11 @@
+             if force_login or not conflicts:
+                 second.result(5)
+             else:
+-                with pytest.raises(Exception, match="force_login=True"):
++                with pytest.raises(Exception, match="force_login=True") as exc_info:
+                     second.result(5)
++                if changed_param == "api_key":
++                    assert first_options["api_key"] not in str(exc_info.value)
++                    assert changed_value not in str(exc_info.value)
+         assert request.call_count == (2 if force_login else 1)
+     expected = second_state if force_login else first_state
+     assert (state.app_url, state.login_token, state.org_name) == (

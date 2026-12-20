@@ -1,0 +1,1 @@
+{"verdict": "REJECT", "module": "sqlfluff", "import_root": "src", "sourceless": true}

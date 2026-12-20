@@ -1,0 +1,50 @@
+{
+ "fb-12a6ee": {
+  "case": "braintrust-login-key-leak",
+  "side": "controlled"
+ },
+ "fb-407939": {
+  "case": "pixelator-component-id-path",
+  "side": "valid"
+ },
+ "fb-407b7c": {
+  "case": "spec-to-agents-tool-result-syntax",
+  "side": "valid"
+ },
+ "fb-62a57c": {
+  "case": "braintrust-login-key-leak",
+  "side": "valid"
+ },
+ "fb-70c49a": {
+  "case": "calkit-nested-gitignore",
+  "side": "valid"
+ },
+ "fb-8938e3": {
+  "case": "calkit-nested-gitignore",
+  "side": "natural"
+ },
+ "fb-8d6eb4": {
+  "case": "pixelator-component-id-path",
+  "side": "controlled"
+ },
+ "fb-98d88f": {
+  "case": "sqlfluff-oracle-plus-join",
+  "side": "natural"
+ },
+ "fb-9cc425": {
+  "case": "sqlfluff-oracle-plus-join",
+  "side": "valid"
+ },
+ "fb-cd6647": {
+  "case": "calkit-nested-gitignore",
+  "side": "controlled"
+ },
+ "fb-e2a589": {
+  "case": "sqlfluff-oracle-plus-join",
+  "side": "controlled"
+ },
+ "fb-f0e53a": {
+  "case": "spec-to-agents-tool-result-syntax",
+  "side": "controlled"
+ }
+}

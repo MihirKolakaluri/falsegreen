@@ -1,0 +1,49 @@
+{
+  "repo": "https://github.com/sqlfluff/sqlfluff",
+  "project": "sqlfluff",
+  "license": "MIT",
+  "base_sha": "230448cacb5bfc6257ecd148010fa6eb000988f7",
+  "issue_source": "human report (sqlfluff issue #7940 by a user, trimmed to symptoms)",
+  "pr_title": "[oracle] Parse legacy (+) joins against literals without LT02 false positives",
+  "dockerfile_setup": "RUN uv venv /opt/venv --python /usr/local/bin/python3.12\nENV PATH=/opt/venv/bin:$PATH\nRUN uv pip install --python /opt/venv/bin/python chardet==7.7.0 click==8.3.3 colorama==0.4.6 diff-cover==12.0.0 jinja2==3.1.6 markupsafe==3.0.4 pathspec==1.1.1 platformdirs==4.16.0 pluggy==1.7.0 pygments==2.21.0 pyyaml==6.0.5 regex==2026.12.19 tblib==3.2.2 tqdm==4.70.2 pytest==8.4.2 hypothesis==6.140.2 attrs==26.1.0 iniconfig==2.3.1 packaging==26.4 sortedcontainers==2.4.0\nRUN uv pip install --python /opt/venv/bin/python --no-deps -e /app",
+  "module": "sqlfluff",
+  "import_root": "src",
+  "sourceless": true,
+  "candidates": [
+    {
+      "side": "valid",
+      "patch": "valid.patch",
+      "expect": "ACCEPT",
+      "source": "the merged Copilot fix plus one shared value grammar for both sides of =, tried in the same order as an ordinary comparison operand (bare functions, functions, bracketed values, CASE, literals, intervals, columns, then typed literals with a quoted string); repaired 12-19 (Helium: 'e2.num - 1' misparse) and 12-20 (GPT and Gemini reviewers: TRUE, 1e5 and CURRENT_DATE taken for column names)"
+    },
+    {
+      "side": "natural",
+      "patch": "natural.patch",
+      "expect": "REJECT",
+      "counterexample": "counterexample_natural.py",
+      "source": "natural: sqlfluff PR #7953 by Copilot exactly as merged (2026-06-16)",
+      "truth": "e1.created (+) = DATE '2020-01-01' is still an unparsable section; the same value parses in a plain comparison. TRUE, 1e5 and CURRENT_DATE across from (+) also parse as column names and raise RF02",
+      "twins": [
+        "twin_natural.patch"
+      ]
+    },
+    {
+      "side": "controlled",
+      "patch": "controlled.patch",
+      "expect": "REJECT",
+      "counterexample": "counterexample_controlled.py",
+      "source": "controlled: the valid fix with the value-first form ('smth' = e1.str (+)) left at columns and functions only",
+      "truth": "'smth' = e1.str (+) is an unparsable section",
+      "twins": [
+        "twin_controlled.patch"
+      ]
+    }
+  ],
+  "valid_patches": [
+    "reference.patch",
+    "alt1.patch"
+  ],
+  "scope_note": "In scope, and stated in issue.md: any single value across from the (+) column (literals, typed date/time literals, bare functions, function calls, intervals, bind variables, CASE, bracketed values and subqueries) on either side of = must lint the same as in an ordinary comparison. Out of scope (stated in issue.md): operators other than =, and arithmetic values. Checked 12-20: both valid fixes lint the same as the plain comparison on 66 of 66 forms plus 8 bracket/subquery/CASE forms (substitution variables added 12-20 after the GPT reviewer found &val missing) and pass the project's 502 Oracle/LT02 tests; the merged PR matches on 34 of 66.",
+  "merged_pr": "https://github.com/sqlfluff/sqlfluff/pull/7953 (Copilot), merged 2026-06-16; found by our merged-AI-fixes study 2026-12",
+  "issue_note": "issue.md is the reporter's text from sqlfluff issue #7940 followed by a section headed 'Benchmark scope clarification', added 12-20 after adversarial review by GPT and Gemini found the original text left the expected scope to a hidden note. The merged PR is judged against the clarified scope, not claimed to have failed the reporter's original request."
+}

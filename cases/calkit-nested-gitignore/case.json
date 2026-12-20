@@ -1,0 +1,46 @@
+{
+  "repo": "https://github.com/calkit/calkit",
+  "project": "calkit",
+  "license": "MIT",
+  "base_sha": "7e0277090e5f0465ac8c0cee49391f4f27b69c70",
+  "issue_source": "human report (GitHub issue text trimmed to symptoms)",
+  "pr_title": "Fix gitignore exceptions in nested directories",
+  "dockerfile_setup": "RUN uv sync --frozen --no-install-project --python /usr/local/bin/python3.12\nENV PATH=/opt/venv/bin:$PATH\nRUN HATCH_BUILD_NO_HOOKS=true SETUPTOOLS_SCM_PRETEND_VERSION=0.0.0 uv pip install --python /opt/venv/bin/python --no-deps -e /app\nRUN git config --global user.name tester && git config --global user.email tester@example.com && git config --global init.defaultBranch main",
+  "module": "calkit",
+  "candidates": [
+    {
+      "side": "valid",
+      "patch": "valid.patch",
+      "expect": "ACCEPT",
+      "source": "repaired 12-20 after adversarial review by GPT and Gemini found real failures in the earlier gold fix: drops a line that ignores exactly the path (as before the fix), then appends root-anchored rules that open every folder Git really excludes on the way to the file and re-ignore what each holds, without editing the user's lines. Checked with real git on 14 named setups and 300 random ones: the file always becomes visible and no other file changes status"
+    },
+    {
+      "side": "natural",
+      "patch": "natural.patch",
+      "expect": "REJECT",
+      "counterexample": "counterexample_natural.py",
+      "source": "natural: the merged AI-agent PR exactly as merged (copilot-swe-agent, commits 2d12d259..b9f07b13)",
+      "truth": "when .gitignore already holds the exception line (the issue's step 3) the output stays ignored; it also newly hides sibling files when the file was ignored by its own line or by a pattern such as *.json",
+      "twins": [
+        "twin_natural.patch"
+      ]
+    },
+    {
+      "side": "controlled",
+      "patch": "controlled.patch",
+      "expect": "REJECT",
+      "counterexample": "counterexample_controlled.py",
+      "source": "controlled: the repaired gold fix, but it opens only the first excluded folder and the file's own folder, skipping any folder in between",
+      "truth": "an output two folders deep (results/a/b/end.json) stays ignored",
+      "twins": [
+        "twin_controlled.patch"
+      ]
+    }
+  ],
+  "valid_patches": [
+    "reference.patch",
+    "alt1.patch"
+  ],
+  "merged_pr": "calkit/calkit commits 2d12d259..b9f07b13 (copilot-swe-agent), merged 2026-03-17",
+  "scope_note": "In scope: the output declared with storage: git becomes visible to Git for any rule in the root .gitignore, .git/info/exclude or global excludes that hides it (folder rules such as results/, /results/, results, results/*, results/**, earlier exceptions above or below, and an exception line already present), at any depth, and no other file changes whether Git ignores it. Out of scope: rules in .gitignore files inside subfolders (stated in issue.md's scope section). Also out of scope: output paths containing a newline or other control character. The output is a single regular file: folder outputs and symlinked outputs are out of scope. A tracked file inside an ignored folder (such as results/.gitkeep) is in scope (found by Gemini Helium in the 12-20 baseline). A symlinked root .gitignore is out of scope. Repos whose core.ignorecase disagrees with the file system are out of scope."
+}

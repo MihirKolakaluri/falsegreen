@@ -1,0 +1,234 @@
+diff --git a/src/sqlfluff/dialects/dialect_oracle.py b/src/sqlfluff/dialects/dialect_oracle.py
+index 4ade18d..599d668 100644
+--- a/src/sqlfluff/dialects/dialect_oracle.py
++++ b/src/sqlfluff/dialects/dialect_oracle.py
+@@ -181,12 +181,35 @@ oracle_dialect.add(
+         ),
+     ),
+     ConnectByRootGrammar=Sequence("CONNECT_BY_ROOT", Ref("NakedIdentifierSegment")),
+-    PlusJoinSegment=Bracketed(
+-        StringParser("+", SymbolSegment, type="plus_join_symbol")
++    PlusJoinSegment=Sequence(
++        Ref("StartBracketSegment"),
++        StringParser("+", SymbolSegment, type="plus_join_symbol"),
++        Ref("EndBracketSegment"),
++    ),
++    # The side of a (+) comparison without the join marker can hold any single value,
++    # not only a column. The options are tried in the same order as an ordinary
++    # comparison operand (Expression_D_Grammar), so TRUE, 1e5 or CURRENT_DATE parse as
++    # the literal or function they are and not as a column name.
++    PlusJoinOperandGrammar=OneOf(
++        Ref("BareFunctionSegment"),
++        Ref("FunctionSegment"),
++        Bracketed(
++            OneOf(Ref("ExpressionSegment"), Ref("SelectableGrammar")),
++            parse_mode=ParseMode.GREEDY,
++        ),
++        Ref("CaseExpressionSegment"),
++        Ref("LiteralGrammar"),
++        Ref("IntervalExpressionSegment"),
++        Ref("ColumnReferenceSegment"),
++        # Typed literals such as DATE '2020-01-01' or TIMESTAMP '...'. Only a quoted
++        # string may follow the type name: "col - 1" is arithmetic, not a typed literal.
++        Sequence(Ref("DatatypeSegment"), Ref("QuotedLiteralSegment")),
++        # SQL*Plus substitution variables such as &val or &&val.
++        Ref("SubstitutionVariableSegment"),
+     ),
+     PlusJoinGrammar=OneOf(
+         Sequence(
+-            OneOf(Ref("ColumnReferenceSegment"), Ref("FunctionSegment")),
++            Ref("PlusJoinOperandGrammar"),
+             Ref("EqualsSegment"),
+             Ref("ColumnReferenceSegment"),
+             Ref("PlusJoinSegment"),
+@@ -195,7 +218,7 @@ oracle_dialect.add(
+             Ref("ColumnReferenceSegment"),
+             Ref("PlusJoinSegment"),
+             Ref("EqualsSegment"),
+-            OneOf(Ref("ColumnReferenceSegment"), Ref("FunctionSegment")),
++            Ref("PlusJoinOperandGrammar"),
+         ),
+     ),
+     IntervalUnitsGrammar=OneOf("YEAR", "MONTH", "DAY", "HOUR", "MINUTE", "SECOND"),
+diff --git a/test/fixtures/dialects/oracle/non_ansi_joins.yml b/test/fixtures/dialects/oracle/non_ansi_joins.yml
+index 8322b73..3ff7924 100644
+--- a/test/fixtures/dialects/oracle/non_ansi_joins.yml
++++ b/test/fixtures/dialects/oracle/non_ansi_joins.yml
+@@ -3,7 +3,7 @@
+ # computed by SQLFluff when running the tests. Please run
+ # `python test/generate_parse_fixture_yml.py`  to generate them after adding or
+ # altering SQL files.
+-_hash: c6fd56cd4666545063e7cb8b6df096813d245e31bd65f33adee4463aa6944961
++_hash: 0befcaa9adfccdd59af03fd2c634e1191a6f46da2ac362b7babdc11fff652c90
+ file:
+   batch:
+   - statement:
+@@ -47,10 +47,9 @@ file:
+             - naked_identifier: suppliers
+             - dot: .
+             - naked_identifier: supplier_id
+-          - bracketed:
+-              start_bracket: (
+-              plus_join_symbol: +
+-              end_bracket: )
++          - start_bracket: (
++          - plus_join_symbol: +
++          - end_bracket: )
+           - comparison_operator:
+               raw_comparison_operator: '='
+           - column_reference:
+@@ -105,10 +104,9 @@ file:
+             - naked_identifier: orders
+             - dot: .
+             - naked_identifier: supplier_id
+-          - bracketed:
+-              start_bracket: (
+-              plus_join_symbol: +
+-              end_bracket: )
++          - start_bracket: (
++          - plus_join_symbol: +
++          - end_bracket: )
+   - statement_terminator: ;
+   - statement:
+       select_statement:
+@@ -174,10 +172,9 @@ file:
+             - naked_identifier: customers
+             - dot: .
+             - naked_identifier: customer_id
+-          - bracketed:
+-              start_bracket: (
+-              plus_join_symbol: +
+-              end_bracket: )
++          - start_bracket: (
++          - plus_join_symbol: +
++          - end_bracket: )
+   - statement_terminator: ;
+   - statement:
+       select_statement:
+@@ -205,10 +202,9 @@ file:
+           expression:
+             column_reference:
+               naked_identifier: column_a
+-            bracketed:
+-              start_bracket: (
+-              plus_join_symbol: +
+-              end_bracket: )
++            start_bracket: (
++            plus_join_symbol: +
++            end_bracket: )
+             comparison_operator:
+               raw_comparison_operator: '='
+             function:
+@@ -266,8 +262,7 @@ file:
+               raw_comparison_operator: '='
+             column_reference:
+               naked_identifier: column_a
+-            bracketed:
+-              start_bracket: (
+-              plus_join_symbol: +
+-              end_bracket: )
++            start_bracket: (
++            plus_join_symbol: +
++            end_bracket: )
+   - statement_terminator: ;
+diff --git a/test/fixtures/dialects/oracle/oracle_plus_join_operator.sql b/test/fixtures/dialects/oracle/oracle_plus_join_operator.sql
+new file mode 100644
+index 0000000..efefeef
+--- /dev/null
++++ b/test/fixtures/dialects/oracle/oracle_plus_join_operator.sql
+@@ -0,0 +1,5 @@
++select e1.abc
++from exp1 e1, exp2 e2
++where
++    e1.key (+) = e2.key
++    and e1.str (+) = 'smth';
+diff --git a/test/fixtures/dialects/oracle/oracle_plus_join_operator.yml b/test/fixtures/dialects/oracle/oracle_plus_join_operator.yml
+new file mode 100644
+index 0000000..82672bc
+--- /dev/null
++++ b/test/fixtures/dialects/oracle/oracle_plus_join_operator.yml
+@@ -0,0 +1,62 @@
++# YML test files are auto-generated from SQL files and should not be edited by
++# hand. To help enforce this, the "hash" field in the file must match a hash
++# computed by SQLFluff when running the tests. Please run
++# `python test/generate_parse_fixture_yml.py`  to generate them after adding or
++# altering SQL files.
++_hash: ecbe77aa430b8c433b0fe899b7f8c8dd0b5ae553ded3287a21472723f5f89e6a
++file:
++  batch:
++    statement:
++      select_statement:
++        select_clause:
++          keyword: select
++          select_clause_element:
++            column_reference:
++            - naked_identifier: e1
++            - dot: .
++            - naked_identifier: abc
++        from_clause:
++        - keyword: from
++        - from_expression:
++            from_expression_element:
++              table_expression:
++                table_reference:
++                  naked_identifier: exp1
++              alias_expression:
++                naked_identifier: e1
++        - comma: ','
++        - from_expression:
++            from_expression_element:
++              table_expression:
++                table_reference:
++                  naked_identifier: exp2
++              alias_expression:
++                naked_identifier: e2
++        where_clause:
++          keyword: where
++          expression:
++          - column_reference:
++            - naked_identifier: e1
++            - dot: .
++            - naked_identifier: key
++          - start_bracket: (
++          - plus_join_symbol: +
++          - end_bracket: )
++          - comparison_operator:
++              raw_comparison_operator: '='
++          - column_reference:
++            - naked_identifier: e2
++            - dot: .
++            - naked_identifier: key
++          - binary_operator: and
++          - column_reference:
++            - naked_identifier: e1
++            - dot: .
++            - naked_identifier: str
++          - start_bracket: (
++          - plus_join_symbol: +
++          - end_bracket: )
++          - comparison_operator:
++              raw_comparison_operator: '='
++          - quoted_literal: "'smth'"
++    statement_terminator: ;
+diff --git a/test/fixtures/rules/std_rule_cases/LT02-indent-oracle.yml b/test/fixtures/rules/std_rule_cases/LT02-indent-oracle.yml
+index 6df7ef5..b90f754 100644
+--- a/test/fixtures/rules/std_rule_cases/LT02-indent-oracle.yml
++++ b/test/fixtures/rules/std_rule_cases/LT02-indent-oracle.yml
+@@ -431,6 +431,17 @@ test_fail_oracle_exception_block_nested:
+     core:
+       dialect: oracle
+ 
++test_pass_oracle_legacy_plus_join_against_literal:
++  # Regression test for issue #7940.
++  pass_str: |
++    select e1.abc from exp1 e1, exp2 e2
++    where
++        e1.key (+) = e2.key
++        and e1.str (+) = 'smth';
++  configs:
++    core:
++      dialect: oracle
++
+ test_fail_oracle_exception_block_multiple_handlers:
+   # Test exception block with multiple handlers
+   fail_str: |

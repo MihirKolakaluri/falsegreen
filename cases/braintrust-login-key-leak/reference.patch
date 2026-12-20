@@ -1,0 +1,43 @@
+diff --git a/py/src/braintrust/logger.py b/py/src/braintrust/logger.py
+index 49b154c85..27f9f926b 100644
+--- a/py/src/braintrust/logger.py
++++ b/py/src/braintrust/logger.py
+@@ -836,15 +836,18 @@ def login(
+                 # We have already logged in. If any provided login inputs disagree
+                 # with our existing settings, raise an Exception warning the user to
+                 # try again with `force_login=True`.
+-                def check_updated_param(varname, arg, orig):
++                def check_updated_param(varname, arg, orig, secret=False):
+                     if arg is not None and orig is not None and arg != orig:
++                        mismatch = (
++                            f"{varname} than original" if secret else f"{varname} ({arg}) than original ({orig})"
++                        )
+                         raise Exception(
+-                            f"Re-logging in with different {varname} ({arg}) than original ({orig}). To force re-login, pass `force_login=True`"
++                            f"Re-logging in with different {mismatch}. To force re-login, pass `force_login=True`"
+                         )
+ 
+                 sanitized_api_key = HTTPConnection.sanitize_token(api_key) if api_key else None
+                 check_updated_param("app_url", app_url, self.app_url)
+-                check_updated_param("api_key", sanitized_api_key, self.login_token)
++                check_updated_param("api_key", sanitized_api_key, self.login_token, secret=True)
+                 check_updated_param("org_name", org_name, self.org_name)
+                 return
+ 
+diff --git a/py/src/braintrust/test_logger_caching.py b/py/src/braintrust/test_logger_caching.py
+index 67581a592..9acbcd830 100644
+--- a/py/src/braintrust/test_logger_caching.py
++++ b/py/src/braintrust/test_logger_caching.py
+@@ -283,8 +283,11 @@ def login(**options):
+             if force_login or not conflicts:
+                 second.result(5)
+             else:
+-                with pytest.raises(Exception, match="force_login=True"):
++                with pytest.raises(Exception, match="force_login=True") as exc_info:
+                     second.result(5)
++                if changed_param == "api_key":
++                    assert first_options["api_key"] not in str(exc_info.value)
++                    assert changed_value not in str(exc_info.value)
+         assert request.call_count == (2 if force_login else 1)
+     expected = second_state if force_login else first_state
+     assert (state.app_url, state.login_token, state.org_name) == (

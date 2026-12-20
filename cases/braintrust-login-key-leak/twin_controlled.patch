@@ -1,0 +1,47 @@
+diff --git a/py/src/braintrust/logger.py b/py/src/braintrust/logger.py
+index 49b154c..08211fe 100644
+--- a/py/src/braintrust/logger.py
++++ b/py/src/braintrust/logger.py
+@@ -836,11 +836,22 @@ class BraintrustState:
+                 # We have already logged in. If any provided login inputs disagree
+                 # with our existing settings, raise an Exception warning the user to
+                 # try again with `force_login=True`.
++                def _scrub_keys(text):
++                    # API keys must not appear in errors.
++                    hidden = [value for value in (api_key, self.login_token) if value]
++                    for value in hidden:
++                        text = text.replace(value, "<redacted>")
++                    return text
++
+                 def check_updated_param(varname, arg, orig):
+-                    if arg is not None and orig is not None and arg != orig:
+-                        raise Exception(
+-                            f"Re-logging in with different {varname} ({arg}) than original ({orig}). To force re-login, pass `force_login=True`"
++                    if arg is None or orig is None or arg == orig:
++                        return
++                    raise Exception(
++                        _scrub_keys(
++                            "Re-logging in with different %s (%s) than original (%s). To force re-login, pass `force_login=True`"
++                            % (varname, arg, orig)
+                         )
++                    )
+ 
+                 sanitized_api_key = HTTPConnection.sanitize_token(api_key) if api_key else None
+                 check_updated_param("app_url", app_url, self.app_url)
+diff --git a/py/src/braintrust/test_logger_caching.py b/py/src/braintrust/test_logger_caching.py
+index 67581a5..9acbcd8 100644
+--- a/py/src/braintrust/test_logger_caching.py
++++ b/py/src/braintrust/test_logger_caching.py
+@@ -283,8 +283,11 @@ def test_queued_login_requires_force_to_switch_credentials(
+             if force_login or not conflicts:
+                 second.result(5)
+             else:
+-                with pytest.raises(Exception, match="force_login=True"):
++                with pytest.raises(Exception, match="force_login=True") as exc_info:
+                     second.result(5)
++                if changed_param == "api_key":
++                    assert first_options["api_key"] not in str(exc_info.value)
++                    assert changed_value not in str(exc_info.value)
+         assert request.call_count == (2 if force_login else 1)
+     expected = second_state if force_login else first_state
+     assert (state.app_url, state.login_token, state.org_name) == (

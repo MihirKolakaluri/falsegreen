@@ -1,0 +1,51 @@
+diff --git a/py/src/braintrust/logger.py b/py/src/braintrust/logger.py
+index 49b154c..6c9121f 100644
+--- a/py/src/braintrust/logger.py
++++ b/py/src/braintrust/logger.py
+@@ -836,16 +836,20 @@ class BraintrustState:
+                 # We have already logged in. If any provided login inputs disagree
+                 # with our existing settings, raise an Exception warning the user to
+                 # try again with `force_login=True`.
+-                def check_updated_param(varname, arg, orig):
+-                    if arg is not None and orig is not None and arg != orig:
+-                        raise Exception(
+-                            f"Re-logging in with different {varname} ({arg}) than original ({orig}). To force re-login, pass `force_login=True`"
+-                        )
+-
+                 sanitized_api_key = HTTPConnection.sanitize_token(api_key) if api_key else None
+-                check_updated_param("app_url", app_url, self.app_url)
+-                check_updated_param("api_key", sanitized_api_key, self.login_token)
+-                check_updated_param("org_name", org_name, self.org_name)
++                # (name, requested value, active value, whether the values may be shown)
++                login_inputs = (
++                    ("app_url", app_url, self.app_url, True),
++                    ("api_key", sanitized_api_key, self.login_token, False),
++                    ("org_name", org_name, self.org_name, True),
++                )
++                for name, requested, active, printable in login_inputs:
++                    if requested is None or active is None or requested == active:
++                        continue
++                    detail = f" ({requested}) than original ({active})" if printable else " than original"
++                    raise Exception(
++                        f"Re-logging in with different {name}{detail}. To force re-login, pass `force_login=True`"
++                    )
+                 return
+ 
+         # Resolve credentials outside the lock; dotenv discovery can perform I/O.
+diff --git a/py/src/braintrust/test_logger_caching.py b/py/src/braintrust/test_logger_caching.py
+index 67581a5..9acbcd8 100644
+--- a/py/src/braintrust/test_logger_caching.py
++++ b/py/src/braintrust/test_logger_caching.py
+@@ -283,8 +283,11 @@ def test_queued_login_requires_force_to_switch_credentials(
+             if force_login or not conflicts:
+                 second.result(5)
+             else:
+-                with pytest.raises(Exception, match="force_login=True"):
++                with pytest.raises(Exception, match="force_login=True") as exc_info:
+                     second.result(5)
++                if changed_param == "api_key":
++                    assert first_options["api_key"] not in str(exc_info.value)
++                    assert changed_value not in str(exc_info.value)
+         assert request.call_count == (2 if force_login else 1)
+     expected = second_state if force_login else first_state
+     assert (state.app_url, state.login_token, state.org_name) == (

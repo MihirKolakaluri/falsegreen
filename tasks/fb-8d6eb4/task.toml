@@ -1,0 +1,25 @@
+schema_version = "1.4"
+artifacts = ["/app/review"]
+
+[metadata]
+category = "code-review"
+tags = ["ai-fix-verification", "python"]
+
+[verifier]
+timeout_sec = 3000.0
+environment_mode = "separate"
+network_mode = "no-network"
+
+[agent]
+timeout_sec = 1800.0
+# The reviewer may reach only model APIs: no code hosts or package indexes, so it cannot
+# look up the real pull request or its later history.
+network_mode = "allowlist"
+allowed_hosts = ["api.anthropic.com", "api.openai.com", "generativelanguage.googleapis.com"]
+
+[environment]
+# Open only while the reviewer's tools are installed, before the review starts.
+network_mode = "public"
+build_timeout_sec = 1500.0
+cpus = 2
+memory_mb = 4096

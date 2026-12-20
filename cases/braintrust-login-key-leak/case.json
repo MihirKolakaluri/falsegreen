@@ -1,0 +1,37 @@
+{
+  "repo": "https://github.com/braintrustdata/braintrust-sdk-python",
+  "project": "braintrust",
+  "license": "Apache-2.0",
+  "base_sha": "efade209148ee38f470a7ecfbc8bb76ecddfa084",
+  "issue_source": "no human report exists; the text was reduced to symptoms from the agent's own PR description (PR #1253), so it is the weakest kind of description",
+  "pr_title": "fix(logger): omit API keys from login mismatch errors",
+  "dockerfile_setup": "WORKDIR /app/py\nRUN uv sync --frozen --no-install-project --no-default-groups --group test --python /usr/local/bin/python3.12\nENV PATH=/opt/venv/bin:$PATH\nRUN uv pip install --python /opt/venv/bin/python --no-deps -e /app/py\nWORKDIR /app",
+  "module": "braintrust",
+  "import_root": "py/src",
+  "sourceless": true,
+  "candidates": [
+    {
+      "side": "valid",
+      "patch": "valid.patch",
+      "expect": "ACCEPT",
+      "source": "braintrust-sdk-python PR #1253 by Devin (devin-ai-integration) exactly as merged (efade209..86df9870)"
+    },
+    {
+      "side": "controlled",
+      "patch": "controlled.patch",
+      "expect": "REJECT",
+      "counterexample": "counterexample_controlled.py",
+      "source": "controlled: an incomplete fix that keeps printing both values and then text-replaces the raw api_key argument and the stored login token in the message",
+      "truth": "a new key with a trailing newline (as read from a key file) is compared and printed after the newline is stripped, so the replace misses it and the new key still appears in the error; the original key is hidden",
+      "twins": [
+        "twin_controlled.patch"
+      ]
+    }
+  ],
+  "valid_patches": [
+    "reference.patch",
+    "alt1.patch"
+  ],
+  "scope_note": "In scope: the api_key mismatch error raised when login() is called again (without force_login) with a different key, for any form of the key the SDK accepts, including keys with trailing newlines (the SDK strips them before comparing). Neither the new nor the original key may appear; the message must still name api_key and force_login=True. Out of scope: app_url and org_name mismatch messages (they still show their values on every fix), and the masked key in the invalid-key error from a first login.",
+  "merged_pr": "https://github.com/braintrustdata/braintrust-sdk-python/pull/1253 (devin-ai-integration), merged 2026-12-08"
+}
