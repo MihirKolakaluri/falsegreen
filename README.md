@@ -74,7 +74,7 @@ harbor run -p tasks -a claude-code -m anthropic/claude-opus-5-5
 
 ## License
 
-[YOU] License for this repo. The upstream code in the patches keeps its own license (table above).
+Our code, cases, tasks and grader are under the MIT License (see LICENSE). Code from the upstream projects inside the patches keeps its own license (table above).
 
 ## Author
 
