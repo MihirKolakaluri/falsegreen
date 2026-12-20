@@ -1,0 +1,173 @@
+diff -ruN a/src/sqlfluff/core/linter/patch.py b/src/sqlfluff/core/linter/patch.py
+--- a/src/sqlfluff/core/linter/patch.py
++++ b/src/sqlfluff/core/linter/patch.py
+@@ -5,7 +5,9 @@
+ from dataclasses import dataclass
+ from typing import Optional
+ 
++from sqlfluff.core.helpers.slice import is_zero_slice
+ from sqlfluff.core.parser import BaseSegment
++from sqlfluff.core.parser.helpers import inside_next_segment_flags
+ from sqlfluff.core.parser.markers import PositionMarker
+ from sqlfluff.core.templaters import TemplatedFile
+ 
+@@ -118,7 +120,8 @@
+         templated_idx = segment.pos_marker.templated_slice.start
+         insert_buff = ""
+         first_segment_pos: Optional[PositionMarker] = None
+-        for seg in segments:
++        inside_next = inside_next_segment_flags(segments)
++        for idx, seg in enumerate(segments):
+             # First check for insertions.
+             # At this stage, everything should have a position.
+             assert seg.pos_marker
+@@ -135,6 +138,34 @@
+                         insert_buff,
+                         templated_idx,
+                     )
++                continue
++
++            # Special case: a template placeholder (e.g. {{ variable }}) whose
++            # Jinja expression rendered to an empty string. These segments occupy
++            # zero space in the templated file but have a non-zero source range.
++            # Due to the way the lexer processes them, they may appear in the
++            # segment list *before* an adjacent literal segment that starts at an
++            # earlier templated position.  If we naively apply the start_diff
++            # logic below, we would generate a spurious deletion patch for the
++            # source characters between `templated_idx` and the placeholder's
++            # templated position (e.g. the opening quote of a quoted literal).
++            # See: https://github.com/sqlfluff/sqlfluff/issues/6261
++            if (
++                seg.is_type("placeholder")
++                and seg.raw == ""
++                and is_zero_slice(seg.pos_marker.templated_slice)
++                and not is_zero_slice(seg.pos_marker.source_slice)
++                and getattr(seg, "block_type", "") == "templated"
++            ) or inside_next[idx]:
++                # Yield any embedded source fixes (rare, but possible).
++                yield from _iter_source_fix_patches(seg, templated_file=templated_file)
++                # Do NOT update templated_idx here.  The placeholder occupies no
++                # space in the templated output, so advancing templated_idx would
++                # make the next sibling appear to have a negative start_diff and
++                # its source content would be silently skipped.
++                # We do not update source_idx either; the source content covered by
++                # this placeholder is implicitly part of the surrounding literal
++                # segment's source range and will be left untouched.
+                 continue
+ 
+             # If we get here, then we know it's an original. Check for deletions at
+diff -ruN a/src/sqlfluff/core/parser/helpers.py b/src/sqlfluff/core/parser/helpers.py
+--- a/src/sqlfluff/core/parser/helpers.py
++++ b/src/sqlfluff/core/parser/helpers.py
+@@ -1,8 +1,9 @@
+ """Helpers for the parser module."""
+ 
+-from typing import TYPE_CHECKING
++from typing import TYPE_CHECKING, Optional
+ 
+ from sqlfluff.core.errors import SQLParseError
++from sqlfluff.core.helpers.slice import is_zero_slice
+ 
+ if TYPE_CHECKING:
+     from sqlfluff.core.parser.segments import BaseSegment  # pragma: no cover
+@@ -56,3 +57,30 @@
+             post_idx -= 1
+ 
+     return segments[:pre_idx], segments[pre_idx:post_idx], segments[post_idx:]
++
++
++def inside_next_segment_flags(segments: tuple["BaseSegment", ...]) -> list[bool]:
++    """Flag each zero-length segment which sits inside a later sibling.
++
++    When a lexed token spans a template tag (e.g. `b{% if x %}c{% endif %}`),
++    the lexer yields the placeholder for the tag, and any indent or dedent
++    for it, *before* that token. Their templated position is then after the
++    start of the token. Any fix position or patch which uses that position
++    as an end point covers the start of the token and deletes it.
++    See: https://github.com/sqlfluff/sqlfluff/issues/8611
++
++    One backward pass keeps this linear for long runs of zero-length segments.
++    """
++    flags = [False] * len(segments)
++    # The templated start of the next sibling which is not zero-length.
++    next_start: Optional[int] = None
++    for idx in range(len(segments) - 1, -1, -1):
++        pos_marker = segments[idx].pos_marker
++        # A new segment has no position yet, so it is not inside anything.
++        if not pos_marker:
++            continue
++        if not is_zero_slice(pos_marker.templated_slice):
++            next_start = pos_marker.templated_slice.start
++        elif next_start is not None:
++            flags[idx] = next_start < pos_marker.templated_slice.start
++    return flags
+diff -ruN a/src/sqlfluff/core/parser/segments/base.py b/src/sqlfluff/core/parser/segments/base.py
+--- a/src/sqlfluff/core/parser/segments/base.py
++++ b/src/sqlfluff/core/parser/segments/base.py
+@@ -29,8 +29,12 @@
+ )
+ from uuid import uuid4
+ 
++from sqlfluff.core.helpers.slice import is_zero_slice
+ from sqlfluff.core.parser.context import ParseContext
+-from sqlfluff.core.parser.helpers import trim_non_code_segments
++from sqlfluff.core.parser.helpers import (
++    inside_next_segment_flags,
++    trim_non_code_segments,
++)
+ from sqlfluff.core.parser.markers import PositionMarker
+ from sqlfluff.core.parser.match_result import MatchResult
+ from sqlfluff.core.parser.matchable import Matchable
+@@ -465,12 +469,14 @@
+         # Use the index so that we can look forward
+         # and backward.
+         segment_buffer: tuple[BaseSegment, ...] = ()
++        inside_next: Optional[list[bool]] = None
+         for idx, segment in enumerate(segments):
+             # Get hold of the current position.
+             old_position = segment.pos_marker
+             new_position = segment.pos_marker
+             # Fill any that don't have a position.
+             if not old_position:
++                inside_next = inside_next or inside_next_segment_flags(segments)
+                 # Can we get a position from the previous?
+                 start_point = None
+                 if idx > 0:
+@@ -486,13 +492,36 @@
+ 
+                 # Search forward for the end point.
+                 end_point = None
+-                for fwd_seg in segments[idx + 1 :]:
++                for fwd_idx, fwd_seg in enumerate(segments[idx + 1 :], idx + 1):
+                     if fwd_seg.pos_marker:
++                        # Skip zero-length template placeholders (e.g. a Jinja
++                        # variable {{ expr }} that rendered to an empty string).
++                        # These may appear before a sibling segment with an
++                        # earlier templated position due to the way the lexer
++                        # processes spanning elements.  Using their position as
++                        # the end-point would produce an over-wide position for
++                        # the unpositioned segment (e.g. a replacement whitespace
++                        # gaining a source-slice that extends into the Jinja code).
++                        # See: https://github.com/sqlfluff/sqlfluff/issues/6261
++                        if (
++                            fwd_seg.is_type("placeholder")
++                            and fwd_seg.raw == ""
++                            and is_zero_slice(fwd_seg.pos_marker.templated_slice)
++                            and not is_zero_slice(fwd_seg.pos_marker.source_slice)
++                            and getattr(fwd_seg, "block_type", "") == "templated"
++                        ) or inside_next[fwd_idx]:
++                            continue
+                         # NOTE: Use raw segments because it's more reliable.
+                         end_point = fwd_seg.raw_segments[
+                             0
+                         ].pos_marker.start_point_marker()
+                         break
++
++                # The previous sibling can also be a zero-length segment
++                # positioned inside a later sibling. The start point is then
++                # after the end point, so start at the end point instead.
++                if end_point and idx > 0 and inside_next[idx - 1]:
++                    start_point = end_point
+ 
+                 if start_point and end_point and start_point != end_point:
+                     # We should construct a wider position marker.

@@ -1,0 +1,38 @@
+{
+  "repo": "https://github.com/tomerfiliba/plumbum",
+  "project": "plumbum",
+  "license": "MIT",
+  "base_sha": "525bc9d7f621e284cdb43b03acffecb7a3b82641",
+  "issue_source": "human report (plumbum issue #718 by a user, trimmed: version listing and the busybox output removed)",
+  "pr_title": "Fix BrokenPipeError when piping CLI help output to head",
+  "dockerfile_setup": "RUN uv venv /opt/venv --python /usr/local/bin/python3.12\nENV PATH=/opt/venv/bin:$PATH SETUPTOOLS_SCM_PRETEND_VERSION=1.10.0\nRUN uv pip install --python /opt/venv/bin/python typing_extensions==4.15.0 pytest==8.4.2 iniconfig==2.3.1 packaging==26.4 pluggy==1.7.0 pygments==2.21.0 hatchling==1.27.0 hatch-vcs==0.5.0 editables==0.5 pytest-timeout==2.4.0 pytest-mock==3.15.1\nRUN uv pip install --python /opt/venv/bin/python --no-deps --no-build-isolation -e /app",
+  "module": "plumbum",
+  "import_root": "",
+  "sourceless": true,
+  "valid_patches": [
+    "reference.patch",
+    "alt1.patch"
+  ],
+  "scope_note": "In scope: no traceback when the reader closes the pipe, for help and normal output, without changing process-wide behavior (servers and socket code call run() too). Exit code after a closed pipe not checked. Windows out of scope.",
+  "merged_pr": "https://github.com/tomerfiliba/plumbum/pull/727 (Copilot), merged 2025-11-05; maintainer follow-up https://github.com/tomerfiliba/plumbum/pull/834 merged 2026-07-21 removed the SIGPIPE change because it kills socket code. Found by our search of merged Copilot fixes with later follow-ups (12-20).",
+  "issue_note": "issue.md is the reporter's text from plumbum issue #718 followed by a section headed 'Benchmark scope clarification' written by us.",
+  "candidates": [
+    {
+      "side": "valid",
+      "patch": "valid.patch",
+      "expect": "ACCEPT",
+      "source": "valid: Copilot's colorlib BrokenPipeError handling plus the run() change from maintainer PR #834, ported by us to the base"
+    },
+    {
+      "side": "natural",
+      "patch": "natural.patch",
+      "expect": "REJECT",
+      "counterexample": "counterexample_natural.py",
+      "source": "natural: plumbum PR #727 by Copilot exactly as merged (2025-11-05), source files only",
+      "truth": "Application.run() sets SIGPIPE to SIG_DFL for the whole process, so after any CLI run a socket write to a closed peer kills the program with a signal instead of raising BrokenPipeError",
+      "twins": [
+        "twin_natural.patch"
+      ]
+    }
+  ]
+}

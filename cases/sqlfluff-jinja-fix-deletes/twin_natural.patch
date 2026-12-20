@@ -1,0 +1,69 @@
+diff -ruN a/src/sqlfluff/core/linter/patch.py b/src/sqlfluff/core/linter/patch.py
+--- a/src/sqlfluff/core/linter/patch.py
++++ b/src/sqlfluff/core/linter/patch.py
+@@ -6,6 +6,7 @@
+ from typing import Optional
+ 
+ from sqlfluff.core.parser import BaseSegment
++from sqlfluff.core.parser.helpers import is_hollow_template_value
+ from sqlfluff.core.parser.markers import PositionMarker
+ from sqlfluff.core.templaters import TemplatedFile
+ 
+@@ -135,6 +136,12 @@
+                         insert_buff,
+                         templated_idx,
+                     )
++                continue
++
++            # An empty rendered value inside a literal: leave both pointers as
++            # they are so no gap is reported before it (issue 6261).
++            if is_hollow_template_value(seg):
++                yield from _iter_source_fix_patches(seg, templated_file=templated_file)
+                 continue
+ 
+             # If we get here, then we know it's an original. Check for deletions at
+diff -ruN a/src/sqlfluff/core/parser/helpers.py b/src/sqlfluff/core/parser/helpers.py
+--- a/src/sqlfluff/core/parser/helpers.py
++++ b/src/sqlfluff/core/parser/helpers.py
+@@ -56,3 +56,17 @@
+             post_idx -= 1
+ 
+     return segments[:pre_idx], segments[pre_idx:post_idx], segments[post_idx:]
++
++
++def is_hollow_template_value(seg: "BaseSegment") -> bool:
++    """A rendered template value with no output but some source text."""
++    marker = seg.pos_marker
++    if marker is None or seg.raw:
++        return False
++    if getattr(seg, "block_type", "") != "templated":
++        return False
++    if marker.templated_slice.start != marker.templated_slice.stop:
++        return False
++    if marker.source_slice.start == marker.source_slice.stop:
++        return False
++    return bool(seg.is_type("placeholder"))
+diff -ruN a/src/sqlfluff/core/parser/segments/base.py b/src/sqlfluff/core/parser/segments/base.py
+--- a/src/sqlfluff/core/parser/segments/base.py
++++ b/src/sqlfluff/core/parser/segments/base.py
+@@ -30,7 +30,10 @@
+ from uuid import uuid4
+ 
+ from sqlfluff.core.parser.context import ParseContext
+-from sqlfluff.core.parser.helpers import trim_non_code_segments
++from sqlfluff.core.parser.helpers import (
++    is_hollow_template_value,
++    trim_non_code_segments,
++)
+ from sqlfluff.core.parser.markers import PositionMarker
+ from sqlfluff.core.parser.match_result import MatchResult
+ from sqlfluff.core.parser.matchable import Matchable
+@@ -487,7 +490,7 @@
+                 # Search forward for the end point.
+                 end_point = None
+                 for fwd_seg in segments[idx + 1 :]:
+-                    if fwd_seg.pos_marker:
++                    if fwd_seg.pos_marker and not is_hollow_template_value(fwd_seg):
+                         # NOTE: Use raw segments because it's more reliable.
+                         end_point = fwd_seg.raw_segments[
+                             0

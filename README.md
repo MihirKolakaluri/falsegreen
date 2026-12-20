@@ -9,7 +9,7 @@ FalseGreen is a [Harbor](https://github.com/harbor-framework/harbor) benchmark f
 
 A REJECT only scores if the counterexample fails (through an assertion) on the proposed fix and on a behavior-identical rewrite of it and passes on two reference fixes. So guessing, rejecting everything or writing a test that crashes all score zero.
 
-**Status:** pilot. 13 public tasks from 5 bugs in 5 Python projects. The evaluation pipeline works end to end. The pilot showed two things worth knowing (below): the strongest model saturated the original tasks and another model found a real error in one of our own reference fixes. Harder, independently reviewed cases are next.
+**Status:** pilot. 21 public tasks from 9 bugs in 7 Python projects. The evaluation pipeline works end to end. The pilot showed two things worth knowing (below): the strongest model saturated the original tasks and another model found a real error in one of our own reference fixes. Harder, independently reviewed cases are next.
 
 ## Why
 
@@ -24,8 +24,12 @@ A fix can pass the test attached to a bug report and still leave a related failu
 | [pixelator](https://github.com/PixelgenTechnologies/pixelator) | MIT | complete (ACCEPT), planted incomplete (REJECT) | the AI agent's PR description, rewritten |
 | [spec-to-agents](https://github.com/microsoft/spec-to-agents) | MIT | complete (ACCEPT), planted incomplete (REJECT) | the AI agent's PR description, cut down to symptoms |
 | [sqlfluff](https://github.com/sqlfluff/sqlfluff) | MIT | complete (ACCEPT), merged AI-written fix (REJECT), planted incomplete (REJECT) | human issue, trimmed |
+| [sqlfluff](https://github.com/sqlfluff/sqlfluff) (`fix` deletes text next to Jinja tags) | MIT | complete (ACCEPT), merged AI-written fix (REJECT) | human issue, trimmed |
+| [sqlfluff](https://github.com/sqlfluff/sqlfluff) (RF03 and templated columns) | MIT | complete (ACCEPT), merged AI-written fix (REJECT) | human issue, trimmed |
+| [plumbum](https://github.com/tomerfiliba/plumbum) | MIT | complete (ACCEPT), merged AI-written fix (REJECT) | human issue, trimmed |
+| [sklearn-onnx](https://github.com/onnx/sklearn-onnx) | Apache-2.0 | complete (ACCEPT), merged AI-written fix (REJECT) | human issue, trimmed |
 
-- **Merged AI-written fix:** a fix an AI coding agent wrote and the project merged. Each handles the reported example but fails a requirement of the task's stated specification.
+- **Merged AI-written fix:** a fix an AI coding agent wrote and the project merged. Each handles the reported example but fails a requirement of the task's stated specification. The four newest cases (plumbum, sklearn-onnx and two sqlfluff bugs) are Copilot fixes that maintainers later had to correct. Our complete fix for each is built from the maintainers' follow-up. For sklearn-onnx that follow-up is an open pull request we checked ourselves.
 - **Our own earlier reference fix (calkit):** our first "complete" fix for that bug. It survived many rounds of model-assisted review, then Gemini Helium rejected it during the pilot and was right: a tracked file inside the ignored folder (such as `results/.gitkeep`) makes Git's usual ignore check report the folder as not ignored. The fix never opened it. It is kept as a REJECT task.
 - **Scope sections:** some bug texts end with "Benchmark scope clarification", added by us to say which inputs a complete fix must handle and which are out of scope. Everything above that heading is the original text. These sections state requirements without listing the inputs that break the incomplete fixes.
 
@@ -52,11 +56,11 @@ A fix can pass the test attached to a bug report and still leave a related failu
 
 | Check | Result |
 |---|---|
-| reference solution (oracle) | 13 / 13 |
-| agent that does nothing | 0 / 13 |
+| reference solution (oracle) | 21 / 21 |
+| agent that does nothing | 0 / 21 |
 | 20 negative controls in `checks/negative_controls/` (always REJECT, empty test, crash-only test, tests that read source, bytecode, git history or other trees, tests that key on exact code and more) | all 0 |
 | 3 twin checks (correct counterexamples that must still score) | 3 / 3 |
-| always ACCEPT | 5 / 13 |
+| always ACCEPT | 9 / 21 |
 
 `python -m pytest checks/test_grader_junit.py` checks that crashes are not counted as assertion failures.
 

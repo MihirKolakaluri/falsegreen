@@ -1,7 +1,19 @@
 {
+ "fb-084294": {
+  "case": "plumbum-sigpipe-global",
+  "side": "natural"
+ },
+ "fb-0c0cb5": {
+  "case": "sqlfluff-jinja-fix-deletes",
+  "side": "valid"
+ },
  "fb-12a6ee": {
   "case": "braintrust-login-key-leak",
   "side": "controlled"
+ },
+ "fb-19a8c1": {
+  "case": "sqlfluff-jinja-fix-deletes",
+  "side": "natural"
  },
  "fb-2c8d80": {
   "case": "calkit-nested-gitignore",
@@ -13,6 +25,14 @@
  },
  "fb-407b7c": {
   "case": "spec-to-agents-tool-result-syntax",
+  "side": "valid"
+ },
+ "fb-575aff": {
+  "case": "plumbum-sigpipe-global",
+  "side": "valid"
+ },
+ "fb-5dd0c9": {
+  "case": "skl2onnx-bracket-input-names",
   "side": "valid"
  },
  "fb-62a57c": {
@@ -39,9 +59,21 @@
   "case": "sqlfluff-oracle-plus-join",
   "side": "valid"
  },
+ "fb-b790d4": {
+  "case": "sqlfluff-rf03-templated-skip",
+  "side": "valid"
+ },
+ "fb-bea34f": {
+  "case": "sqlfluff-rf03-templated-skip",
+  "side": "natural"
+ },
  "fb-cd6647": {
   "case": "calkit-nested-gitignore",
   "side": "controlled"
+ },
+ "fb-d3078a": {
+  "case": "skl2onnx-bracket-input-names",
+  "side": "natural"
  },
  "fb-e2a589": {
   "case": "sqlfluff-oracle-plus-join",

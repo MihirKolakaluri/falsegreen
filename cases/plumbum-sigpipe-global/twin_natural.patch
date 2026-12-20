@@ -1,0 +1,80 @@
+diff -ruN a/plumbum/cli/application.py b/plumbum/cli/application.py
+--- a/plumbum/cli/application.py
++++ b/plumbum/cli/application.py
+@@ -3,6 +3,7 @@
+ import functools
+ import inspect
+ import os
++import signal as _signal
+ import sys
+ import typing
+ from collections import defaultdict
+@@ -676,6 +677,9 @@
+            Setting ``exit`` to ``False`` is intended for testing/debugging purposes only -- do
+            not override it in other situations.
+         """
++        # Restore the default SIGPIPE action so piping to ``head`` ends quietly.
++        if hasattr(_signal, "SIGPIPE"):
++            _signal.signal(_signal.SIGPIPE, _signal.SIG_DFL)
+         if argv is None:
+             argv = sys.argv
+         cls.autocomplete(argv)
+diff -ruN a/plumbum/colorlib/styles.py b/plumbum/colorlib/styles.py
+--- a/plumbum/colorlib/styles.py
++++ b/plumbum/colorlib/styles.py
+@@ -526,9 +526,19 @@
+ 
+         self.now()
+ 
++    def _write_quietly(self, text: str) -> None:
++        try:
++            self.stdout.write(text)
++            self.stdout.flush()
++        except BrokenPipeError:
++            pass
++
+     def now(self) -> None:
+         """Immediately writes color to stdout. (Not safe)"""
+-        self.stdout.write(str(self))
++        try:
++            self.stdout.write(str(self))
++        except BrokenPipeError:
++            return
+ 
+     def print(self, *printables: object, **kargs: Any) -> None:
+         """\
+@@ -539,9 +549,13 @@
+         sep = kargs.get("sep", " ")
+         file = kargs.get("file", self.stdout)
+         flush = kargs.get("flush", False)
+-        file.write(self.wrap(sep.join(map(str, printables))) + end)
+-        if flush:
+-            file.flush()
++        text = self.wrap(sep.join(map(str, printables))) + end
++        try:
++            file.write(text)
++            if flush:
++                file.flush()
++        except BrokenPipeError:
++            return
+ 
+     print_ = print
+     """DEPRECATED: Shortcut from classic Python 2"""
+@@ -552,15 +566,13 @@
+ 
+     def __enter__(self) -> None:
+         """Context manager support"""
+-        self.stdout.write(str(self))
+-        self.stdout.flush()
++        self._write_quietly(str(self))
+ 
+     def __exit__(
+         self, _type: object, _value: object, _traceback: object
+     ) -> Literal[False]:
+         """Runs even if exception occurred, does not catch it."""
+-        self.stdout.write(str(~self))
+-        self.stdout.flush()
++        self._write_quietly(str(~self))
+         return False
+ 
+     @property

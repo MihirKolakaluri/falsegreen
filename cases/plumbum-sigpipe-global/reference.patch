@@ -1,0 +1,158 @@
+diff -ruN a/plumbum/cli/application.py b/plumbum/cli/application.py
+--- a/plumbum/cli/application.py
++++ b/plumbum/cli/application.py
+@@ -1,5 +1,6 @@
+ from __future__ import annotations
+ 
++import contextlib
+ import functools
+ import inspect
+ import os
+@@ -683,38 +684,51 @@
+         inst = cls(argv.pop(0))
+         retcode = 0
+         try:
+-            swfuncs, tailargs = inst._parse_args(argv)
+-            ordered, tailargs = inst._validate_args(swfuncs, tailargs)
+-        except ShowHelp:
+-            inst.help()
+-        except ShowHelpAll:
+-            inst.helpall()
+-        except ShowVersion:
+-            inst.version()
+-        except SwitchError as ex:
+-            print(T_("Error: {0}").format(ex))
+-            print(T_("------"))
+-            inst.help()
+-            retcode = 2
+-        else:
+-            for f, a in ordered:
+-                f(inst, *a)
++            try:
++                swfuncs, tailargs = inst._parse_args(argv)
++                ordered, tailargs = inst._validate_args(swfuncs, tailargs)
++            except ShowHelp:
++                inst.help()
++            except ShowHelpAll:
++                inst.helpall()
++            except ShowVersion:
++                inst.version()
++            except SwitchError as ex:
++                print(T_("Error: {0}").format(ex))
++                print(T_("------"))
++                inst.help()
++                retcode = 2
++            else:
++                for f, a in ordered:
++                    f(inst, *a)
+ 
+-            cleanup = None
+-            if not inst.nested_command or inst.CALL_MAIN_IF_NESTED_COMMAND:
+-                retcode = inst.main(*tailargs)
+-                cleanup = functools.partial(inst.cleanup, retcode)
+-            if not retcode and inst.nested_command:
+-                subapp, argv = inst.nested_command
+-                subapp.parent = inst
+-                inst_app, retcode = subapp.run(argv, exit=False)
+-                inst = inst_app  # type: ignore[assignment]
++                cleanup = None
++                if not inst.nested_command or inst.CALL_MAIN_IF_NESTED_COMMAND:
++                    retcode = inst.main(*tailargs)
++                    cleanup = functools.partial(inst.cleanup, retcode)
++                if not retcode and inst.nested_command:
++                    subapp, argv = inst.nested_command
++                    subapp.parent = inst
++                    inst_app, retcode = subapp.run(argv, exit=False)
++                    inst = inst_app  # type: ignore[assignment]
+ 
+-            if cleanup:
+-                cleanup()
++                if cleanup:
++                    cleanup()
+ 
+-            if retcode is None:
+-                retcode = 0
++                if retcode is None:
++                    retcode = 0
++            if exit:
++                # surface an EPIPE now, while we can still handle it below
++                sys.stdout.flush()
++        except BrokenPipeError:
++            # The reader closed the pipe (e.g. output piped to ``head``).
++            # Never change the SIGPIPE disposition instead: that would make a
++            # socket send() to a closed peer kill the whole process.
++            retcode = 1
++            if exit:
++                with contextlib.suppress(OSError, ValueError):
++                    devnull = os.open(os.devnull, os.O_WRONLY)
++                    os.dup2(devnull, sys.stdout.fileno())
+ 
+         if exit:
+             sys.exit(retcode)
+diff -ruN a/plumbum/colorlib/styles.py b/plumbum/colorlib/styles.py
+--- a/plumbum/colorlib/styles.py
++++ b/plumbum/colorlib/styles.py
+@@ -9,6 +9,7 @@
+ 
+ from __future__ import annotations
+ 
++import contextlib
+ import os
+ import platform
+ import re
+@@ -528,7 +529,9 @@
+ 
+     def now(self) -> None:
+         """Immediately writes color to stdout. (Not safe)"""
+-        self.stdout.write(str(self))
++        # Silently handle broken pipe (e.g., when output is piped to head)
++        with contextlib.suppress(BrokenPipeError):
++            self.stdout.write(str(self))
+ 
+     def print(self, *printables: object, **kargs: Any) -> None:
+         """\
+@@ -539,9 +542,13 @@
+         sep = kargs.get("sep", " ")
+         file = kargs.get("file", self.stdout)
+         flush = kargs.get("flush", False)
+-        file.write(self.wrap(sep.join(map(str, printables))) + end)
+-        if flush:
+-            file.flush()
++        try:
++            file.write(self.wrap(sep.join(map(str, printables))) + end)
++            if flush:
++                file.flush()
++        except BrokenPipeError:
++            # Silently handle broken pipe (e.g., when output is piped to head)
++            pass
+ 
+     print_ = print
+     """DEPRECATED: Shortcut from classic Python 2"""
+@@ -552,15 +559,23 @@
+ 
+     def __enter__(self) -> None:
+         """Context manager support"""
+-        self.stdout.write(str(self))
+-        self.stdout.flush()
++        try:
++            self.stdout.write(str(self))
++            self.stdout.flush()
++        except BrokenPipeError:
++            # Silently handle broken pipe (e.g., when output is piped to head)
++            pass
+ 
+     def __exit__(
+         self, _type: object, _value: object, _traceback: object
+     ) -> Literal[False]:
+         """Runs even if exception occurred, does not catch it."""
+-        self.stdout.write(str(~self))
+-        self.stdout.flush()
++        try:
++            self.stdout.write(str(~self))
++            self.stdout.flush()
++        except BrokenPipeError:
++            # Silently handle broken pipe (e.g., when output is piped to head)
++            pass
+         return False
+ 
+     @property

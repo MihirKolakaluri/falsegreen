@@ -1,0 +1,39 @@
+{
+  "repo": "https://github.com/sqlfluff/sqlfluff",
+  "project": "sqlfluff",
+  "license": "MIT",
+  "base_sha": "ac00c36673d4d0145073b6a4d5641c54265ab76d",
+  "issue_source": "human report (sqlfluff issue #7570 by a user, trimmed to symptoms)",
+  "pr_title": "Fix placeholder colon param incorrectly prefixed with table alias when followed by `::` cast",
+  "dockerfile_setup": "RUN uv venv /opt/venv --python /usr/local/bin/python3.12\nENV PATH=/opt/venv/bin:$PATH\nRUN uv pip install --python /opt/venv/bin/python chardet==7.7.0 click==8.3.3 colorama==0.4.6 diff-cover==12.0.0 jinja2==3.1.6 markupsafe==3.0.4 pathspec==1.1.1 platformdirs==4.16.0 pluggy==1.7.0 pygments==2.21.0 pyyaml==6.0.5 regex==2026.12.19 tblib==3.2.2 tqdm==4.70.2 pytest==8.4.2 hypothesis==6.140.2 attrs==26.1.0 iniconfig==2.3.1 packaging==26.4 sortedcontainers==2.4.0\nRUN uv pip install --python /opt/venv/bin/python --no-deps -e /app",
+  "module": "sqlfluff",
+  "import_root": "src",
+  "sourceless": true,
+  "valid_patches": [
+    "reference.patch",
+    "alt1.patch"
+  ],
+  "scope_note": "In scope, stated in issue.md: placeholder (colon) parameters are never alias-prefixed or reported by RF03, and RF03 results for raw/jinja/python-rendered queries must not change. Out of scope: whether RF03 attaches an autofix to template-derived column names (sqlfluff's later #8561 also removed those autofixes; base already offered them, so it is not part of this bug), and other placeholder param styles.",
+  "merged_pr": "https://github.com/sqlfluff/sqlfluff/pull/7615 (Copilot), merged 2026-03-23 as 53dc9afc58; regression reported in issue #8556 and fixed by the maintainers in #8561 (merged 2026-10-29, dbf8b4d57c)",
+  "issue_note": "issue.md is the reporter's text from sqlfluff issue #7570 (trimmed) followed by a 'Benchmark scope clarification' section written 12-20 that states the requirement without giving the breaking query.",
+  "reference_note": "reference.patch = Copilot's #7615 src change plus the templater check from the maintainers' #8561, ported to base (the #8561 removal of autofixes for templated references is left out; see scope_note). alt1.patch = independent fix by the benchmark authors: Copilot's regex change, then filtering bare templated references out of the reference list in _visit_queries only when the configured templater is placeholder.",
+  "candidates": [
+    {
+      "side": "valid",
+      "patch": "valid.patch",
+      "expect": "ACCEPT",
+      "source": "valid: the reference fix (Copilot's #7615 plus the #8561 templater check, ported to base)"
+    },
+    {
+      "side": "natural",
+      "patch": "natural.patch",
+      "expect": "REJECT",
+      "counterexample": "counterexample_natural.py",
+      "source": "natural: sqlfluff PR #7615 by Copilot exactly as merged (2026-03-23), src only",
+      "truth": "RF03 skips every unqualified templated reference, not only placeholder parameters, so a column rendered by Jinja (SELECT {{ c }}, orders.total FROM orders) is no longer checked: 1 RF03 before the PR, 0 after",
+      "twins": [
+        "twin_natural.patch"
+      ]
+    }
+  ]
+}

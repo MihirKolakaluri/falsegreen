@@ -1,0 +1,56 @@
+diff -ruN a/src/sqlfluff/core/templaters/placeholder.py b/src/sqlfluff/core/templaters/placeholder.py
+--- a/src/sqlfluff/core/templaters/placeholder.py
++++ b/src/sqlfluff/core/templaters/placeholder.py
+@@ -22,7 +22,7 @@
+ 
+ KNOWN_STYLES = {
+     # e.g. WHERE bla = :name
+-    "colon": regex.compile(r"(?<![:\w\x5c]):(?P<param_name>\w+)(?!:)", regex.UNICODE),
++    "colon": regex.compile(r"(?<![:\w\x5c]):(?P<param_name>\w+)", regex.UNICODE),
+     # e.g. SELECT :"column" FROM :table WHERE bla = :'name'
+     "colon_optional_quotes": regex.compile(
+         r"(?<!:):(?P<quotation>['\"]?)(?P<param_name>[\w_]+)\1", regex.UNICODE
+diff -ruN a/src/sqlfluff/rules/references/RF03.py b/src/sqlfluff/rules/references/RF03.py
+--- a/src/sqlfluff/rules/references/RF03.py
++++ b/src/sqlfluff/rules/references/RF03.py
+@@ -97,6 +97,11 @@
+ 
+         query: Query = Query.from_segment(context.segment, dialect=context.dialect)
+         visited: set = set()
++        # Bind parameters from the placeholder templater (e.g. `:colname`)
++        # render to bare words that are not column references. Only that
++        # templater produces them; other templaters (jinja, python, dbt)
++        # render real column names, which must still be checked.
++        self._skip_bare_templated = context.config.get("templater") == "placeholder"
+         # Recursively visit and check each query in the tree.
+         return list(self._visit_queries(query, visited))
+ 
+@@ -142,7 +147,15 @@
+                 yield from _check_references(
+                     select_info.table_aliases,
+                     select_info.standalone_aliases,
+-                    select_info.reference_buffer,
++                    [
++                        r
++                        for r in select_info.reference_buffer
++                        if not (
++                            self._skip_bare_templated
++                            and r.is_templated
++                            and r.qualification() == "unqualified"
++                        )
++                    ],
+                     select_info.col_aliases,
+                     self.single_table_references,
+                     self._is_struct_dialect,
+@@ -211,7 +224,10 @@
+ 
+         if fix_inconsistent_to and single_table_references == "consistent":
+             # If we found a "consistent" error but we have a fix directive,
+-            # recurse with a different single_table_references value
++            # recurse with a different single_table_references value.
++            # This re-check iterates the same references list, so the templated
++            # unqualified-reference skip above still applies and intentionally
++            # keeps those placeholders out of every consistency pass.
+             yield from _check_references(
+                 table_aliases,
+                 standalone_aliases,

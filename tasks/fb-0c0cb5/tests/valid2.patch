@@ -1,0 +1,119 @@
+diff -ruN a/src/sqlfluff/core/linter/patch.py b/src/sqlfluff/core/linter/patch.py
+--- a/src/sqlfluff/core/linter/patch.py
++++ b/src/sqlfluff/core/linter/patch.py
+@@ -6,6 +6,7 @@
+ from typing import Optional
+ 
+ from sqlfluff.core.parser import BaseSegment
++from sqlfluff.core.parser.helpers import placeholder_precedes_its_token
+ from sqlfluff.core.parser.markers import PositionMarker
+ from sqlfluff.core.templaters import TemplatedFile
+ 
+@@ -118,7 +119,7 @@
+         templated_idx = segment.pos_marker.templated_slice.start
+         insert_buff = ""
+         first_segment_pos: Optional[PositionMarker] = None
+-        for seg in segments:
++        for seg_idx, seg in enumerate(segments):
+             # First check for insertions.
+             # At this stage, everything should have a position.
+             assert seg.pos_marker
+@@ -135,6 +136,13 @@
+                         insert_buff,
+                         templated_idx,
+                     )
++                continue
++
++            # A zero-length segment listed before the token that contains it
++            # takes no room in the output. It must not move the pointers or
++            # open a gap, or the start of that token would be deleted.
++            if placeholder_precedes_its_token(segments, seg_idx):
++                yield from _iter_source_fix_patches(seg, templated_file=templated_file)
+                 continue
+ 
+             # If we get here, then we know it's an original. Check for deletions at
+diff -ruN a/src/sqlfluff/core/parser/helpers.py b/src/sqlfluff/core/parser/helpers.py
+--- a/src/sqlfluff/core/parser/helpers.py
++++ b/src/sqlfluff/core/parser/helpers.py
+@@ -1,5 +1,6 @@
+ """Helpers for the parser module."""
+ 
++from collections.abc import Sequence
+ from typing import TYPE_CHECKING
+ 
+ from sqlfluff.core.errors import SQLParseError
+@@ -56,3 +57,26 @@
+             post_idx -= 1
+ 
+     return segments[:pre_idx], segments[pre_idx:post_idx], segments[post_idx:]
++
++
++def placeholder_precedes_its_token(
++    segments: Sequence["BaseSegment"], idx: int
++) -> bool:
++    """Whether a zero-length segment is listed before the token it sits in.
++
++    The lexer yields a template placeholder (a rendered value, a block tag, a
++    comment) and its indents before a token that spans it, so its templated
++    position is after the start of the next token that has length. A fix that
++    uses that position as an edge would cover, and delete, the start of the
++    token.
++    """
++    marker = segments[idx].pos_marker
++    if not marker or marker.templated_slice.start != marker.templated_slice.stop:
++        return False
++    for later in segments[idx + 1 :]:
++        later_marker = later.pos_marker
++        if not later_marker:
++            continue
++        if later_marker.templated_slice.start != later_marker.templated_slice.stop:
++            return later_marker.templated_slice.start < marker.templated_slice.start
++    return False
+diff -ruN a/src/sqlfluff/core/parser/segments/base.py b/src/sqlfluff/core/parser/segments/base.py
+--- a/src/sqlfluff/core/parser/segments/base.py
++++ b/src/sqlfluff/core/parser/segments/base.py
+@@ -30,7 +30,10 @@
+ from uuid import uuid4
+ 
+ from sqlfluff.core.parser.context import ParseContext
+-from sqlfluff.core.parser.helpers import trim_non_code_segments
++from sqlfluff.core.parser.helpers import (
++    placeholder_precedes_its_token,
++    trim_non_code_segments,
++)
+ from sqlfluff.core.parser.markers import PositionMarker
+ from sqlfluff.core.parser.match_result import MatchResult
+ from sqlfluff.core.parser.matchable import Matchable
+@@ -480,14 +483,30 @@
+                     # in there. This is mostly a hint to mypy.
+                     assert prev_seg.pos_marker
+                     start_point = prev_seg.pos_marker.end_point_marker()
++                    # Step back past segments that sit inside a later token.
++                    back = idx - 1
++                    while back > 0 and placeholder_precedes_its_token(
++                        segments, back
++                    ):
++                        back -= 1
++                        back_marker = segment_buffer[back].pos_marker
++                        assert back_marker
++                        start_point = back_marker.end_point_marker()
++                    if placeholder_precedes_its_token(segments, back):
++                        start_point = (
++                            parent_pos.start_point_marker() if parent_pos else None
++                        )
+                 # Can we get it from the parent?
+                 elif parent_pos:
+                     start_point = parent_pos.start_point_marker()
+ 
+                 # Search forward for the end point.
+                 end_point = None
+-                for fwd_seg in segments[idx + 1 :]:
+-                    if fwd_seg.pos_marker:
++                for fwd_idx in range(idx + 1, len(segments)):
++                    fwd_seg = segments[fwd_idx]
++                    if fwd_seg.pos_marker and not placeholder_precedes_its_token(
++                        segments, fwd_idx
++                    ):
+                         # NOTE: Use raw segments because it's more reliable.
+                         end_point = fwd_seg.raw_segments[
+                             0

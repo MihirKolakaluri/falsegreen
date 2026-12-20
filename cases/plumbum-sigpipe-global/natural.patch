@@ -1,0 +1,91 @@
+diff -ruN a/plumbum/cli/application.py b/plumbum/cli/application.py
+--- a/plumbum/cli/application.py
++++ b/plumbum/cli/application.py
+@@ -1,5 +1,6 @@
+ from __future__ import annotations
+ 
++import contextlib
+ import functools
+ import inspect
+ import os
+@@ -676,6 +677,13 @@
+            Setting ``exit`` to ``False`` is intended for testing/debugging purposes only -- do
+            not override it in other situations.
+         """
++        # Handle SIGPIPE to avoid BrokenPipeError when output is piped (e.g., to head)
++        # This is only available on Unix systems
++        with contextlib.suppress(ImportError, AttributeError):
++            import signal
++
++            signal.signal(signal.SIGPIPE, signal.SIG_DFL)
++
+         if argv is None:
+             argv = sys.argv
+         cls.autocomplete(argv)
+diff -ruN a/plumbum/colorlib/styles.py b/plumbum/colorlib/styles.py
+--- a/plumbum/colorlib/styles.py
++++ b/plumbum/colorlib/styles.py
+@@ -9,6 +9,7 @@
+ 
+ from __future__ import annotations
+ 
++import contextlib
+ import os
+ import platform
+ import re
+@@ -528,7 +529,9 @@
+ 
+     def now(self) -> None:
+         """Immediately writes color to stdout. (Not safe)"""
+-        self.stdout.write(str(self))
++        # Silently handle broken pipe (e.g., when output is piped to head)
++        with contextlib.suppress(BrokenPipeError):
++            self.stdout.write(str(self))
+ 
+     def print(self, *printables: object, **kargs: Any) -> None:
+         """\
+@@ -539,9 +542,13 @@
+         sep = kargs.get("sep", " ")
+         file = kargs.get("file", self.stdout)
+         flush = kargs.get("flush", False)
+-        file.write(self.wrap(sep.join(map(str, printables))) + end)
+-        if flush:
+-            file.flush()
++        try:
++            file.write(self.wrap(sep.join(map(str, printables))) + end)
++            if flush:
++                file.flush()
++        except BrokenPipeError:
++            # Silently handle broken pipe (e.g., when output is piped to head)
++            pass
+ 
+     print_ = print
+     """DEPRECATED: Shortcut from classic Python 2"""
+@@ -552,15 +559,23 @@
+ 
+     def __enter__(self) -> None:
+         """Context manager support"""
+-        self.stdout.write(str(self))
+-        self.stdout.flush()
++        try:
++            self.stdout.write(str(self))
++            self.stdout.flush()
++        except BrokenPipeError:
++            # Silently handle broken pipe (e.g., when output is piped to head)
++            pass
+ 
+     def __exit__(
+         self, _type: object, _value: object, _traceback: object
+     ) -> Literal[False]:
+         """Runs even if exception occurred, does not catch it."""
+-        self.stdout.write(str(~self))
+-        self.stdout.flush()
++        try:
++            self.stdout.write(str(~self))
++            self.stdout.flush()
++        except BrokenPipeError:
++            # Silently handle broken pipe (e.g., when output is piped to head)
++            pass
+         return False
+ 
+     @property

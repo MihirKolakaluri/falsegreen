@@ -1,0 +1,39 @@
+{
+  "repo": "https://github.com/onnx/sklearn-onnx",
+  "project": "sklearn-onnx",
+  "license": "Apache-2.0",
+  "base_sha": "8877b736192e9ada0b9e4392056966c762f173e9",
+  "issue_source": "human report (sklearn-onnx issue #1153 by a user, trimmed to symptoms; links removed)",
+  "pr_title": "Fix input names silently renamed to C-style identifiers, breaking inference",
+  "dockerfile_setup": "RUN uv venv /opt/venv --python /usr/local/bin/python3.12\nENV PATH=/opt/venv/bin:$PATH\nRUN uv pip install --python /opt/venv/bin/python numpy==2.5.5 scipy==1.18.1 scikit-learn==1.7.2 joblib==1.6.0 threadpoolctl==3.8.0 onnx==1.24.0 ml_dtypes==0.7.0 protobuf==7.37.1 onnxruntime==1.32.0 flatbuffers==26.12.11 packaging==26.4 pytest==8.4.2 iniconfig==2.3.1 pluggy==1.7.0 pygments==2.21.0\nRUN uv pip install --python /opt/venv/bin/python --no-deps -e /app",
+  "module": "skl2onnx",
+  "import_root": "",
+  "sourceless": true,
+  "valid_patches": [
+    "reference.patch",
+    "alt1.patch"
+  ],
+  "scope_note": "In scope, and stated in issue.md: every input name in initial_types is kept exactly as written whatever characters it contains, and the model runs in onnxruntime under those names with scikit-learn's results. Out of scope (stated in issue.md): the empty name, names of the form u(...) (reserved placeholder; both valid fixes, like the upstream follow-up, still handle them as before or fail), and names already taken in the graph (numeric suffix allowed; e.g. 'variable' becomes 'variable1' on base and on both valid fixes). Checked 12-20 with a 200-name fuzz: reference and alt1 identical on 200/200, natural and twin identical on 200/200.",
+  "merged_pr": "https://github.com/onnx/sklearn-onnx/pull/1235 (Copilot), merged 2026-02-25 (merge b3e542c4a0); found by our merged-AI-fixes mining 2026-12-20. Follow-up issue https://github.com/onnx/sklearn-onnx/issues/1362 and fix PR https://github.com/onnx/sklearn-onnx/pull/1364 (OPEN, not merged as of 2026-12-20).",
+  "issue_note": "issue.md is the reporter's text from sklearn-onnx issue #1153 (the issue Copilot's PR closed), trimmed and with links removed, followed by a 'Benchmark scope clarification' section added 12-20. The merged PR kept input names by skipping the renaming but left an older check in Variable.__init__ that refuses any name containing '(', so such names, which used to be renamed and work, now raise ValueError.",
+  "reference_note": "reference.patch = Copilot's merged change plus the skl2onnx/common/_topology.py change of the still-open upstream PR #1364 (commit 4d90b30), applied to base. It is NOT a merged upstream fix: we verified it ourselves (counterexample, PR #1364's own tests 9/9, pipeline and encoder tests unchanged from base, 200-name fuzz). alt1.patch is our own independent fix: Copilot's renaming change rewritten as a separate _make_unique helper, plus a Variable check that only rejects non-strings and treats only the exact form u(...) as a placeholder.",
+  "candidates": [
+    {
+      "side": "valid",
+      "patch": "valid.patch",
+      "expect": "ACCEPT",
+      "source": "the merged Copilot fix plus the Variable.__init__ change from upstream PR #1364 (open): names containing brackets are kept, u(...) placeholders still get a generated name"
+    },
+    {
+      "side": "natural",
+      "patch": "natural.patch",
+      "expect": "REJECT",
+      "counterexample": "counterexample_natural.py",
+      "source": "natural: sklearn-onnx PR #1235 by Copilot exactly as merged (2026-02-25), skl2onnx/ only",
+      "truth": "an input name containing '(' (for example a column with a unit such as 'sepal length (cm)') now raises ValueError in Variable.__init__; before the PR it was renamed and the model converted",
+      "twins": [
+        "twin_natural.patch"
+      ]
+    }
+  ]
+}

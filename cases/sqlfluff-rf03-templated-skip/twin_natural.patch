@@ -1,0 +1,31 @@
+diff -ruN a/src/sqlfluff/core/templaters/placeholder.py b/src/sqlfluff/core/templaters/placeholder.py
+--- a/src/sqlfluff/core/templaters/placeholder.py
++++ b/src/sqlfluff/core/templaters/placeholder.py
+@@ -22,7 +22,7 @@
+ 
+ KNOWN_STYLES = {
+     # e.g. WHERE bla = :name
+-    "colon": regex.compile(r"(?<![:\w\x5c]):(?P<param_name>\w+)(?!:)", regex.UNICODE),
++    "colon": regex.compile(r"(?<![:\w\x5c]):(?P<param_name>[\w]+)", regex.UNICODE),
+     # e.g. SELECT :"column" FROM :table WHERE bla = :'name'
+     "colon_optional_quotes": regex.compile(
+         r"(?<!:):(?P<quotation>['\"]?)(?P<param_name>[\w_]+)\1", regex.UNICODE
+diff -ruN a/src/sqlfluff/rules/references/RF03.py b/src/sqlfluff/rules/references/RF03.py
+--- a/src/sqlfluff/rules/references/RF03.py
++++ b/src/sqlfluff/rules/references/RF03.py
+@@ -186,7 +186,14 @@
+     table_ref_str_source = table_aliases[0].segment
+     # Check all the references that we have.
+     seen_ref_types: set[str] = set()
+-    for ref in references:
++    # Bare templated names (bind parameters such as :colname render to a bare
++    # word) are not column references, so leave them out of the check.
++    checked_refs = [
++        r
++        for r in references
++        if not (r.is_templated and r.qualification() == "unqualified")
++    ]
++    for ref in checked_refs:
+         this_ref_type: str = ref.qualification()
+         if this_ref_type == "qualified" and is_struct_dialect:
+             # If this col appears "qualified" check if it is more logically a struct.
