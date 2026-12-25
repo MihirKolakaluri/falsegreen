@@ -3,6 +3,7 @@
 # and the negative controls in checks/negative_controls (expect 0, except the three tw_* twin
 # checks, which are correct counterexamples and expect 1). Needs Docker and harbor==0.28.0.
 # Run from the repo root: bash checks/run_checks.sh
+# Each trial may use 2 CPUs and 4 GB. Set N to run more at once on a bigger machine: N=8 bash checks/run_checks.sh
 set -e
 python3 build.py >/dev/null && python3 localize.py >/dev/null
 python3 - <<'PY'
@@ -27,7 +28,7 @@ print("negative controls ready:", len(list(dst.iterdir())))
 PY
 for spec in "oracle _work/tasks_local" "nop _work/tasks_local" "oracle _work/negative_controls"; do
   set -- $spec
-  harbor run -p $2 -a $1 -n 8 -o jobs > /dev/null 2>&1 || true
+  harbor run -p $2 -a $1 -n "${N:-2}" -o jobs > /dev/null 2>&1 || true
   J=$(ls -td jobs/2* | head -1)
   echo "== $1 on $2"
   for d in $J/*__*; do
