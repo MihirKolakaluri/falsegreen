@@ -40,4 +40,6 @@ for spec in "oracle _work/tasks_local" "nop _work/tasks_local" "oracle _work/neg
     printf "  %-24s reward=%s  %s\n" "$(basename $d | sed 's/__.*//')" "$(cat $d/verifier/reward.txt 2>/dev/null | tr -d '\n')" \
       "$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['why'][:90])" $d/verifier/details.json 2>/dev/null)"
   done
+  want=$(ls -d $2/*/ | wc -l); got=$(ls $J/*__*/verifier/reward.txt 2>/dev/null | wc -l)
+  [ "$got" -ge "$want" ] || { echo "Only $((got)) of $((want)) tasks have a result. Harbor's output is in $out/harbor.log"; exit 1; }
 done
