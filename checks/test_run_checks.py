@@ -78,3 +78,30 @@ def test_a_second_trial_cannot_stand_in_for_a_missing_one(repo):
 
 def test_the_wrong_task_is_named(repo):
     assert "accept_broken" in [w for line in run(repo, "flip:controls/accept_broken").stdout.splitlines() if "MISMATCH" in line for w in line.split()]
+
+
+@pytest.mark.parametrize("script", ["build.py", "localize.py"])
+def test_a_script_that_breaks_stops_the_run(repo, script):
+    """The tasks of an earlier run are still there and must not be graded in place of new ones."""
+    assert run(repo).returncode == 0
+    before = (repo / script).read_text()
+    try:
+        (repo / script).write_text("raise SystemExit(3)\n")
+        assert run(repo).returncode != 0
+    finally:
+        (repo / script).write_text(before)
+
+
+def test_a_control_without_a_target_is_an_error(repo):
+    new = repo / "checks/negative_controls/zz_new"
+    shutil.copytree(repo / "checks/negative_controls/accept_broken", new)
+    try:
+        assert run(repo).returncode != 0
+    finally:
+        shutil.rmtree(new)
+
+
+def test_an_empty_task_folder_is_an_error(tmp_path):
+    (tmp_path / "tasks").mkdir(), (tmp_path / "out").mkdir()
+    p = subprocess.run(["python3", str(ROOT / "checks/compare_rewards.py"), str(tmp_path / "tasks"), str(tmp_path / "out"), "1"])
+    assert p.returncode == 1

@@ -2,7 +2,7 @@
 # Reproduce the verification checks: reference solution (expect all 1), no-op agent (expect all 0)
 # and the negative controls in checks/negative_controls (expect 0, except the tw_* checks,
 # which are correct counterexamples and expect 1). control_targets.json names the task each
-# control runs on ("*" is the default). The false_* controls are counterexamples that once
+# control runs on. The false_* controls are counterexamples that once
 # scored 1 without showing a bug. Each reward is compared with the
 # expected one: a mismatch or a missing result ends in an error. Needs Docker and harbor==0.28.0.
 # Run from the repo root: bash checks/run_checks.sh
@@ -10,7 +10,8 @@
 set -e
 TRIALS="${TRIALS:-2}"
 [[ "$TRIALS" =~ ^[1-9][0-9]*$ ]] || { echo "TRIALS must be a whole number above 0, not '$TRIALS'"; exit 1; }
-python3 build.py >/dev/null && python3 localize.py >/dev/null
+python3 build.py >/dev/null
+python3 localize.py >/dev/null
 python3 - <<'PY'
 import json, shutil
 from pathlib import Path
@@ -21,7 +22,7 @@ src, dst = Path("_work/tasks_local"), Path("_work/negative_controls")
 shutil.rmtree(dst, ignore_errors=True)
 for c in sorted(Path("checks/negative_controls").iterdir()):
     t = dst / c.name
-    shutil.copytree(src / tid[tuple(TARGETS.get(c.name, TARGETS["*"]))], t)
+    shutil.copytree(src / tid[tuple(TARGETS[c.name])], t)
     shutil.copy(c / "solve.sh", t / "solution" / "solve.sh")
 print("negative controls ready:", len(list(dst.iterdir())))
 PY

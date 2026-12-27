@@ -13,6 +13,9 @@ def main(tasks: Path, out: Path, expect: str) -> int:
     trials = {}
     for d in out.glob("2*/*__*/"):
         trials.setdefault(d.name.rsplit("__", 1)[0], []).append(d)
+    if not any(t.is_dir() for t in tasks.iterdir()):
+        print(f"  MISSING   no tasks in {tasks}")
+        return 1
     bad = 0
     for name in sorted(t.name for t in tasks.iterdir() if t.is_dir()):
         want = expect if expect != "control" else str(int(name.startswith("tw_")))
