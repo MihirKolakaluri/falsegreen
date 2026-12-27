@@ -22,7 +22,8 @@
       "side": "valid",
       "patch": "valid.patch",
       "expect": "ACCEPT",
-      "source": "valid: Copilot's colorlib BrokenPipeError handling plus the run() change from maintainer PR #834, ported by us to the base"
+      "source": "valid: Copilot's colorlib BrokenPipeError handling plus the run() change from maintainer PR #834, ported by us to the base",
+      "left_out": "Taken out on 2026-12-27: the valid fixes can still lose output that another thread writes to a log file when sys.stdout is a wrapper that passes unknown names on to that log. The scope text rules out such an effect."
     },
     {
       "side": "natural",

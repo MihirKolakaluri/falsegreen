@@ -22,7 +22,8 @@
       "side": "valid",
       "patch": "valid.patch",
       "expect": "ACCEPT",
-      "source": "reference fix: Copilot's change plus the source change of maintainer PR #8615, ported by us onto the base commit (the #8615 slice-extension hunk targets code that did not exist yet and was left out; fuzz shows no text loss without it)"
+      "source": "reference fix: Copilot's change plus the source change of maintainer PR #8615, ported by us onto the base commit (the #8615 slice-extension hunk targets code that did not exist yet and was left out; fuzz shows no text loss without it)",
+      "left_out": "Taken out on 2026-12-27: the valid fixes can still write a comment twice, or lose one, when it touches template code. The scope text rules that out."
     },
     {
       "side": "natural",

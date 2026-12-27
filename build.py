@@ -216,6 +216,9 @@ def build_case(cdir: Path, keys: dict):
         t = TASKS / tid
         if t.exists():
             shutil.rmtree(t)
+        if cand.get("left_out"):  # the reason. The id stays in keys.json and is never used again.
+            print(f"left out {tid}  ({cdir.name}, {side}): {cand['left_out']}")
+            continue
         for sub in ("environment", "tests", "solution"):
             (t / sub).mkdir(parents=True)
         shutil.copy(cdir / cand["patch"], t / "environment" / "candidate.patch")

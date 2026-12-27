@@ -54,6 +54,8 @@ def test_the_reviewer_still_sees_the_pull_request_as_it_was():
     for tid, key in json.loads((ROOT / "keys.json").read_text()).items():
         case = ROOT / "cases" / key["case"]
         cand = next(k for k in json.loads((case / "case.json").read_text())["candidates"] if k["side"] == key["side"])
+        if cand.get("left_out"):
+            continue
         assert (ROOT / "tasks" / tid / "environment/candidate.patch").read_text() == (case / cand["patch"]).read_text()
 
 
@@ -107,3 +109,26 @@ def test_references_share_no_new_name_the_candidate_lacks(case, cand):
     shared = set.intersection(*(names(v) for v in json.loads((case / "case.json").read_text())["valid_patches"]))
     for bad in [cand["patch"], *cand["twins"]]:
         assert shared - names(bad) == set()
+
+
+LEFT_OUT = {"fb-0c0cb5": ("sqlfluff-jinja-fix-deletes", "valid"), "fb-575aff": ("plumbum-sigpipe-global", "valid")}
+
+
+def test_a_task_that_is_left_out_is_not_built_and_keeps_its_id():
+    keys = json.loads((ROOT / "keys.json").read_text())
+    built = {p.name for p in (ROOT / "tasks").iterdir() if p.is_dir()}
+    assert built == set(keys) - set(LEFT_OUT)
+    for tid, (case, side) in LEFT_OUT.items():
+        assert keys[tid] == {"case": case, "side": side}
+        cands = json.loads((ROOT / "cases" / case / "case.json").read_text())["candidates"]
+        assert [bool(c.get("left_out")) for c in cands if c["side"] == side] == [True]
+
+
+def test_nineteen_tasks_are_left_and_seven_expect_accept():
+    verdicts = [json.loads(p.read_text())["verdict"] for p in (ROOT / "tasks").glob("*/tests/expected.json")]
+    assert (len(verdicts), verdicts.count("ACCEPT")) == (19, 7)
+
+
+def test_no_control_runs_on_a_task_that_is_left_out():
+    targets = json.loads((ROOT / "checks/control_targets.json").read_text())
+    assert not {tuple(v) for v in targets.values()} & set(LEFT_OUT.values())
