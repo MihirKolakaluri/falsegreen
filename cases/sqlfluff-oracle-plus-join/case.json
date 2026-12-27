@@ -9,6 +9,7 @@
   "module": "sqlfluff",
   "import_root": "src",
   "sourceless": true,
+  "alt1_note": "alt1.patch was changed on 2026-12-27 so that it treats harmless details the way the incomplete fixes do. A counterexample that only notices such a detail now fails on it. Detail: a bracketed list, which is out of scope, does not parse as a value.",
   "candidates": [
     {
       "side": "valid",

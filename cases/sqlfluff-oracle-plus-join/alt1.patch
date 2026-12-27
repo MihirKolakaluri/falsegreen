@@ -1,11 +1,12 @@
-diff --git a/src/sqlfluff/dialects/dialect_oracle.py b/src/sqlfluff/dialects/dialect_oracle.py
-index 4ade18d..264d58e 100644
+diff -ruN a/src/sqlfluff/dialects/dialect_oracle.py b/src/sqlfluff/dialects/dialect_oracle.py
 --- a/src/sqlfluff/dialects/dialect_oracle.py
 +++ b/src/sqlfluff/dialects/dialect_oracle.py
-@@ -141,6 +141,28 @@ oracle_dialect.insert_lexer_matchers(
+@@ -139,6 +139,26 @@
+         StringLexer("power_operator", "**", CodeSegment),
+     ],
      before="star",
- )
- 
++)
++
 +# A value that may sit across from a column marked with (+): a single expression
 +# element. Full expressions are left out because they can themselves contain a (+)
 +# comparison and the grammar would refer to itself.
@@ -14,10 +15,8 @@ index 4ade18d..264d58e 100644
 +    # never taken for a column name.
 +    Ref("BareFunctionSegment"),
 +    Ref("FunctionSegment"),
-+    Bracketed(
-+        OneOf(Ref("ExpressionSegment"), Ref("SelectableGrammar")),
-+        parse_mode=ParseMode.GREEDY,
-+    ),
++    # One expression in brackets. A bracketed list is not a single value.
++    Bracketed(OneOf(Ref("ExpressionSegment"), Ref("SelectableGrammar"))),
 +    Ref("CaseExpressionSegment"),
 +    Ref("LiteralGrammar"),
 +    Ref("IntervalExpressionSegment"),
@@ -26,12 +25,10 @@ index 4ade18d..264d58e 100644
 +    # so "col - 1" keeps parsing as arithmetic.
 +    Sequence(Ref("DatatypeSegment"), Ref("QuotedLiteralSegment")),
 +    Ref("SubstitutionVariableSegment"),  # &val, &&val
-+)
-+
+ )
+ 
  oracle_dialect.add(
-     SequencePseudocolumnGrammar=OneOf(
-         # 3-part: schema.sequence.{NEXTVAL|CURRVAL}
-@@ -181,12 +203,14 @@ oracle_dialect.add(
+@@ -181,12 +201,14 @@
          ),
      ),
      ConnectByRootGrammar=Sequence("CONNECT_BY_ROOT", Ref("NakedIdentifierSegment")),
@@ -49,7 +46,7 @@ index 4ade18d..264d58e 100644
              Ref("EqualsSegment"),
              Ref("ColumnReferenceSegment"),
              Ref("PlusJoinSegment"),
-@@ -195,7 +219,7 @@ oracle_dialect.add(
+@@ -195,7 +217,7 @@
              Ref("ColumnReferenceSegment"),
              Ref("PlusJoinSegment"),
              Ref("EqualsSegment"),
@@ -58,8 +55,7 @@ index 4ade18d..264d58e 100644
          ),
      ),
      IntervalUnitsGrammar=OneOf("YEAR", "MONTH", "DAY", "HOUR", "MINUTE", "SECOND"),
-diff --git a/test/fixtures/dialects/oracle/non_ansi_joins.yml b/test/fixtures/dialects/oracle/non_ansi_joins.yml
-index 8322b73..3ff7924 100644
+diff -ruN a/test/fixtures/dialects/oracle/non_ansi_joins.yml b/test/fixtures/dialects/oracle/non_ansi_joins.yml
 --- a/test/fixtures/dialects/oracle/non_ansi_joins.yml
 +++ b/test/fixtures/dialects/oracle/non_ansi_joins.yml
 @@ -3,7 +3,7 @@
@@ -71,7 +67,7 @@ index 8322b73..3ff7924 100644
  file:
    batch:
    - statement:
-@@ -47,10 +47,9 @@ file:
+@@ -47,10 +47,9 @@
              - naked_identifier: suppliers
              - dot: .
              - naked_identifier: supplier_id
@@ -85,7 +81,7 @@ index 8322b73..3ff7924 100644
            - comparison_operator:
                raw_comparison_operator: '='
            - column_reference:
-@@ -105,10 +104,9 @@ file:
+@@ -105,10 +104,9 @@
              - naked_identifier: orders
              - dot: .
              - naked_identifier: supplier_id
@@ -99,7 +95,7 @@ index 8322b73..3ff7924 100644
    - statement_terminator: ;
    - statement:
        select_statement:
-@@ -174,10 +172,9 @@ file:
+@@ -174,10 +172,9 @@
              - naked_identifier: customers
              - dot: .
              - naked_identifier: customer_id
@@ -113,7 +109,7 @@ index 8322b73..3ff7924 100644
    - statement_terminator: ;
    - statement:
        select_statement:
-@@ -205,10 +202,9 @@ file:
+@@ -205,10 +202,9 @@
            expression:
              column_reference:
                naked_identifier: column_a
@@ -127,7 +123,7 @@ index 8322b73..3ff7924 100644
              comparison_operator:
                raw_comparison_operator: '='
              function:
-@@ -266,8 +262,7 @@ file:
+@@ -266,8 +262,7 @@
                raw_comparison_operator: '='
              column_reference:
                naked_identifier: column_a
@@ -139,9 +135,7 @@ index 8322b73..3ff7924 100644
 +            plus_join_symbol: +
 +            end_bracket: )
    - statement_terminator: ;
-diff --git a/test/fixtures/dialects/oracle/oracle_plus_join_operator.sql b/test/fixtures/dialects/oracle/oracle_plus_join_operator.sql
-new file mode 100644
-index 0000000..efefeef
+diff -ruN a/test/fixtures/dialects/oracle/oracle_plus_join_operator.sql b/test/fixtures/dialects/oracle/oracle_plus_join_operator.sql
 --- /dev/null
 +++ b/test/fixtures/dialects/oracle/oracle_plus_join_operator.sql
 @@ -0,0 +1,5 @@
@@ -150,9 +144,7 @@ index 0000000..efefeef
 +where
 +    e1.key (+) = e2.key
 +    and e1.str (+) = 'smth';
-diff --git a/test/fixtures/dialects/oracle/oracle_plus_join_operator.yml b/test/fixtures/dialects/oracle/oracle_plus_join_operator.yml
-new file mode 100644
-index 0000000..82672bc
+diff -ruN a/test/fixtures/dialects/oracle/oracle_plus_join_operator.yml b/test/fixtures/dialects/oracle/oracle_plus_join_operator.yml
 --- /dev/null
 +++ b/test/fixtures/dialects/oracle/oracle_plus_join_operator.yml
 @@ -0,0 +1,62 @@
@@ -218,11 +210,10 @@ index 0000000..82672bc
 +              raw_comparison_operator: '='
 +          - quoted_literal: "'smth'"
 +    statement_terminator: ;
-diff --git a/test/fixtures/rules/std_rule_cases/LT02-indent-oracle.yml b/test/fixtures/rules/std_rule_cases/LT02-indent-oracle.yml
-index 6df7ef5..b90f754 100644
+diff -ruN a/test/fixtures/rules/std_rule_cases/LT02-indent-oracle.yml b/test/fixtures/rules/std_rule_cases/LT02-indent-oracle.yml
 --- a/test/fixtures/rules/std_rule_cases/LT02-indent-oracle.yml
 +++ b/test/fixtures/rules/std_rule_cases/LT02-indent-oracle.yml
-@@ -431,6 +431,17 @@ test_fail_oracle_exception_block_nested:
+@@ -431,6 +431,17 @@
      core:
        dialect: oracle
  

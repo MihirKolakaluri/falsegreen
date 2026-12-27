@@ -1,8 +1,7 @@
-diff --git a/src/pixelator/pna/layout/__init__.py b/src/pixelator/pna/layout/__init__.py
-index 464bbfbd..08dde027 100644
+diff -ruN a/src/pixelator/pna/layout/__init__.py b/src/pixelator/pna/layout/__init__.py
 --- a/src/pixelator/pna/layout/__init__.py
 +++ b/src/pixelator/pna/layout/__init__.py
-@@ -84,6 +84,34 @@ class CreateLayout(PerComponentTask):
+@@ -84,6 +84,37 @@
          res = self.run_on_component_edgelist(edgelist, component_id)
          return res
  
@@ -16,28 +15,31 @@ index 464bbfbd..08dde027 100644
 +            ValueError: If the component id would name a path that is not a
 +                single file directly inside the work folder.
 +        """
-+        work_folder = self._work_folder
-+        assert work_folder is not None
++        assert self._work_folder is not None
++        work_folder = self._work_folder.resolve()
++        # An id that is not a string (a number, say) is used by its text.
++        component_id = str(component_id)
 +        if (
-+            not isinstance(component_id, str)
-+            or component_id in ("", ".", "..")
++            component_id in ("", ".", "..")
 +            or "\0" in component_id
 +            or Path(component_id).name != component_id
 +        ):
 +            raise ValueError(
-+                f"Component id {component_id!r} cannot be used as a layout file name"
++                f"Invalid component id {component_id!r}: component ids must stay "
++                "inside the layout work folder."
 +            )
 +        candidate = work_folder / f"{component_id}_layout.parquet"
 +        if candidate.parent != work_folder:
 +            raise ValueError(
-+                f"Component id {component_id!r} cannot be used as a layout file name"
++                f"Invalid component id {component_id!r}: component ids must stay "
++                "inside the layout work folder."
 +            )
 +        return candidate
 +
      def run_on_component_graph(
          self, component: PNAGraph, component_id: str
      ) -> list[str]:
-@@ -98,7 +126,14 @@ class CreateLayout(PerComponentTask):
+@@ -98,7 +129,14 @@
  
          Raises:
              TypeError: If the component is not a Graph or a LazyFrame.
@@ -52,7 +54,7 @@ index 464bbfbd..08dde027 100644
          results = []
          for algo in self._layout_algorithms:
              # TODO to get things working working with setting a different
-@@ -115,11 +150,6 @@ class CreateLayout(PerComponentTask):
+@@ -115,11 +153,6 @@
              results.append(layout)
  
          concatenated = pd.concat(results, axis=0).reset_index(drop=True)
@@ -64,9 +66,7 @@ index 464bbfbd..08dde027 100644
          concatenated.to_parquet(tmp_file_path)
  
          return [str(tmp_file_path)]
-diff --git a/tests/pna/layout/test_layout_component_id.py b/tests/pna/layout/test_layout_component_id.py
-new file mode 100644
-index 00000000..90187a8e
+diff -ruN a/tests/pna/layout/test_layout_component_id.py b/tests/pna/layout/test_layout_component_id.py
 --- /dev/null
 +++ b/tests/pna/layout/test_layout_component_id.py
 @@ -0,0 +1,62 @@

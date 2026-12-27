@@ -1,7 +1,7 @@
 diff -ruN a/skl2onnx/common/_topology.py b/skl2onnx/common/_topology.py
 --- a/skl2onnx/common/_topology.py
 +++ b/skl2onnx/common/_topology.py
-@@ -126,22 +126,25 @@
+@@ -126,22 +126,21 @@
              raise TypeError(
                  "Unexpected type for variable raw_name=%r, type=%r." % (raw_name, type)
              )
@@ -19,13 +19,9 @@ diff -ruN a/skl2onnx/common/_topology.py b/skl2onnx/common/_topology.py
 -                    onnx_name0,
 -                    onnx_name,
 -                )
-+        if not isinstance(onnx_name, str):
-+            raise TypeError(
-+                "onnx_name must be a str, got %s." % onnx_name.__class__.__name__
-+            )
 +        # Only the exact form u(...) asks for a generated name; every other
 +        # user-supplied name, punctuation included, is kept unchanged.
-+        if re.fullmatch(r"u\(.*\)", onnx_name, flags=re.DOTALL):
++        if onnx_name.startswith("u(") and onnx_name.endswith(")"):
 +            placeholder = onnx_name
 +            if scope is None:
 +                onnx_name = "UU%03dUU" % Variable._UNIQUE_NUMBER_
@@ -42,7 +38,7 @@ diff -ruN a/skl2onnx/common/_topology.py b/skl2onnx/common/_topology.py
  
          if type is not None:
              shape = type.shape
-@@ -764,10 +767,8 @@
+@@ -764,10 +763,8 @@
                  "Parameter seed must be a string not {}.".format(type(seed))
              )
          if rename:
@@ -55,10 +51,12 @@ diff -ruN a/skl2onnx/common/_topology.py b/skl2onnx/common/_topology.py
  
      def get_unique_operator_name(self, seed):
          """
-@@ -1033,6 +1034,22 @@
+@@ -1031,6 +1028,22 @@
+         if len(self.scopes) != 1:
+             raise RuntimeError("Only one scope is allowed not %d." % len(self.scopes))
          return self.scopes[0]
- 
-     @staticmethod
++
++    @staticmethod
 +    def _make_unique(seed, existing_names):
 +        """
 +        Returns *seed* unchanged if it is free, otherwise *seed* followed by
@@ -73,12 +71,10 @@ diff -ruN a/skl2onnx/common/_topology.py b/skl2onnx/common/_topology.py
 +            candidate = seed + str(counter)
 +        existing_names.add(candidate)
 +        return candidate
-+
-+    @staticmethod
+ 
+     @staticmethod
      def _generate_unique_name(seed, existing_names):
-         """
-         Produce an unique string based on the seed
-@@ -1046,7 +1063,7 @@
+@@ -1046,7 +1059,7 @@
  
          # Make the seed meet C-style naming convention
          # Only alphabets and numbers are allowed

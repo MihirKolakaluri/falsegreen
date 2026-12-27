@@ -7,6 +7,7 @@
   "pr_title": "Fix gitignore exceptions in nested directories",
   "dockerfile_setup": "RUN uv sync --frozen --no-install-project --python /usr/local/bin/python3.12\nENV PATH=/opt/venv/bin:$PATH\nRUN HATCH_BUILD_NO_HOOKS=true SETUPTOOLS_SCM_PRETEND_VERSION=0.0.0 uv pip install --python /opt/venv/bin/python --no-deps -e /app\nRUN git config --global user.name tester && git config --global user.email tester@example.com && git config --global init.defaultBranch main",
   "module": "calkit",
+  "alt1_note": "alt1.patch was changed on 2026-12-27 so that it treats harmless details the way the incomplete fixes do. A counterexample that only notices such a detail now fails on it. Details: no final newline, plain line ends, the wording of the added and existing rules, no change for an output that is tracked already, no helper names shared with reference.patch.",
   "candidates": [
     {
       "side": "valid",

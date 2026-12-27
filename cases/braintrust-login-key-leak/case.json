@@ -9,6 +9,7 @@
   "module": "braintrust",
   "import_root": "py/src",
   "sourceless": true,
+  "alt1_note": "alt1.patch was changed on 2026-12-27 so that it treats harmless details the way the incomplete fixes do. A counterexample that only notices such a detail now fails on it. Details: the message says <redacted> in place of each key, in every value.",
   "candidates": [
     {
       "side": "valid",

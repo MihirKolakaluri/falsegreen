@@ -9,6 +9,7 @@
   "module": "pixelator",
   "import_root": "src",
   "sourceless": true,
+  "alt1_note": "alt1.patch was changed on 2026-12-27 so that it treats harmless details the way the incomplete fixes do. A counterexample that only notices such a detail now fails on it. Details: an id that is not a string is used by its text, the returned path is resolved, and the error has the candidate's wording.",
   "candidates": [
     {
       "side": "valid",
