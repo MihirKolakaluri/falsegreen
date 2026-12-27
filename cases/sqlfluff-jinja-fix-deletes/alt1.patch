@@ -1,3 +1,22 @@
+diff -ruN a/src/sqlfluff/core/linter/linted_file.py b/src/sqlfluff/core/linter/linted_file.py
+--- a/src/sqlfluff/core/linter/linted_file.py
++++ b/src/sqlfluff/core/linter/linted_file.py
+@@ -336,6 +336,15 @@
+             # Add this patch.
+             slice_buff.append(patch.source_slice)
+             source_idx = patch.source_slice.stop
++
++            # An explicit source fix may cover template tags inside its range.
++            # They are part of it, so they must not be added again.
++            while (
++                patch.patch_category == "source"
++                and source_only_slices
++                and source_only_slices[0].end_source_idx() <= source_idx
++            ):
++                source_only_slices.pop(0)
+         # Add a tail slice.
+         if source_idx < len(raw_source_string):
+             slice_buff.append(slice(source_idx, len(raw_source_string)))
 diff -ruN a/src/sqlfluff/core/linter/patch.py b/src/sqlfluff/core/linter/patch.py
 --- a/src/sqlfluff/core/linter/patch.py
 +++ b/src/sqlfluff/core/linter/patch.py
@@ -18,20 +37,32 @@ diff -ruN a/src/sqlfluff/core/linter/patch.py b/src/sqlfluff/core/linter/patch.p
              # First check for insertions.
              # At this stage, everything should have a position.
              assert seg.pos_marker
-@@ -135,6 +136,13 @@
-                         insert_buff,
-                         templated_idx,
+@@ -137,6 +138,13 @@
                      )
-+                continue
-+
+                 continue
+ 
 +            # A zero-length segment listed before the token that contains it
 +            # takes no room in the output. It must not move the pointers or
 +            # open a gap, or the start of that token would be deleted.
 +            if placeholder_precedes_its_token(segments, seg_idx):
 +                yield from _iter_source_fix_patches(seg, templated_file=templated_file)
-                 continue
- 
++                continue
++
              # If we get here, then we know it's an original. Check for deletions at
+             # the point before this segment (vs the TEMPLATED).
+             # Deletions in this sense could also mean source consumption.
+@@ -190,9 +198,10 @@
+         # or insert. Also valid if we still have an insertion buffer here.
+         end_diff = segment.pos_marker.templated_slice.stop - templated_idx
+         if end_diff or insert_buff:
++            # The slice must never go backwards.
+             source_slice = slice(
+                 source_idx,
+-                segment.pos_marker.source_slice.stop,
++                max(segment.pos_marker.source_slice.stop, source_idx),
+             )
+             templated_slice = slice(
+                 templated_idx,
 diff -ruN a/src/sqlfluff/core/parser/helpers.py b/src/sqlfluff/core/parser/helpers.py
 --- a/src/sqlfluff/core/parser/helpers.py
 +++ b/src/sqlfluff/core/parser/helpers.py
@@ -42,7 +73,7 @@ diff -ruN a/src/sqlfluff/core/parser/helpers.py b/src/sqlfluff/core/parser/helpe
  from typing import TYPE_CHECKING
  
  from sqlfluff.core.errors import SQLParseError
-@@ -56,3 +57,26 @@
+@@ -56,3 +57,31 @@
              post_idx -= 1
  
      return segments[:pre_idx], segments[pre_idx:post_idx], segments[post_idx:]
@@ -67,7 +98,12 @@ diff -ruN a/src/sqlfluff/core/parser/helpers.py b/src/sqlfluff/core/parser/helpe
 +        if not later_marker:
 +            continue
 +        if later_marker.templated_slice.start != later_marker.templated_slice.stop:
-+            return later_marker.templated_slice.start < marker.templated_slice.start
++            # A run of whitespace split by a tag has one templated position for
++            # both halves, so check in the source that the token starts earlier.
++            return (
++                later_marker.templated_slice.start < marker.templated_slice.start
++                and later_marker.source_slice.start < marker.source_slice.start
++            )
 +    return False
 diff -ruN a/src/sqlfluff/core/parser/match_result.py b/src/sqlfluff/core/parser/match_result.py
 --- a/src/sqlfluff/core/parser/match_result.py
@@ -109,7 +145,7 @@ diff -ruN a/src/sqlfluff/core/parser/segments/base.py b/src/sqlfluff/core/parser
  from sqlfluff.core.parser.markers import PositionMarker
  from sqlfluff.core.parser.match_result import MatchResult
  from sqlfluff.core.parser.matchable import Matchable
-@@ -480,14 +483,30 @@
+@@ -480,19 +483,44 @@
                      # in there. This is mostly a hint to mypy.
                      assert prev_seg.pos_marker
                      start_point = prev_seg.pos_marker.end_point_marker()
@@ -142,35 +178,225 @@ diff -ruN a/src/sqlfluff/core/parser/segments/base.py b/src/sqlfluff/core/parser
                          # NOTE: Use raw segments because it's more reliable.
                          end_point = fwd_seg.raw_segments[
                              0
+                         ].pos_marker.start_point_marker()
+                         break
++
++                # The end can be in front of the start if a template block that was
++                # not rendered is in between. A position must not run backwards.
++                if (
++                    start_point
++                    and end_point
++                    and end_point.source_slice.start < start_point.source_slice.start
++                ):
++                    end_point = None
+ 
+                 if start_point and end_point and start_point != end_point:
+                     # We should construct a wider position marker.
 diff -ruN a/src/sqlfluff/utils/reflow/reindent.py b/src/sqlfluff/utils/reflow/reindent.py
 --- a/src/sqlfluff/utils/reflow/reindent.py
 +++ b/src/sqlfluff/utils/reflow/reindent.py
-@@ -2199,6 +2199,28 @@
+@@ -15,9 +15,11 @@
+     RawSegment,
+     WhitespaceSegment,
+ )
++from sqlfluff.core.parser.markers import PositionMarker
+ from sqlfluff.core.parser.segments import SourceFix
+ from sqlfluff.core.parser.segments.meta import MetaSegment, TemplateSegment
+ from sqlfluff.core.rules import LintFix, LintResult
++from sqlfluff.core.templaters.base import RawFileSlice
+ from sqlfluff.utils.reflow.elements import (
+     IndentStats,
+     ReflowBlock,
+@@ -2156,6 +2158,72 @@
+     return matched_indents
+ 
+ 
++def _raw_slices_in(position: PositionMarker, source: slice) -> list[RawFileSlice]:
++    """The raw slices of the file that overlap a range of the source."""
++    return [
++        raw_slice
++        for raw_slice in position.templated_file.raw_sliced
++        if raw_slice.source_idx < source.stop
++        and raw_slice.end_source_idx() > source.start
++    ]
++
++
++def _whole_comment_source(position: PositionMarker) -> slice:
++    """The source range of an inline comment, with any tag that ends it.
++
++    The lexer keeps a tag that renders to nothing at the end of a comment
++    apart from the comment.
++    """
++    source_str = position.templated_file.source_str
++    start, stop = position.source_slice.start, position.source_slice.stop
++    line_end = source_str.find("\n", stop)
++    rest = source_str[stop : line_end if line_end >= 0 else None].rstrip()
++    return slice(start, stop + len(rest))
++
++
++def _movable_in_source(
++    position: PositionMarker, comment_source: slice, anchor: BaseSegment
++) -> bool:
++    """Whether a comment with template code can move as a piece of source text.
++
++    It has to be rendered once, and every block tag from the start of the line
++    to the end of the comment has to have its other half in the same part.
++    """
++    # The segment after the comment carries the fix, so it has to stay as it is.
++    if (
++        not anchor.pos_marker
++        or not anchor.pos_marker.is_literal()
++        or not anchor.is_type("raw")
++        or anchor.is_type("comma")
++    ):
++        return False
++    line_start = anchor.pos_marker.source_slice.start
++    if line_start > comment_source.start:
++        return False
++    starts = [
++        part.source_slice.start
++        for part in position.templated_file.sliced_file
++        if comment_source.start <= part.source_slice.start < comment_source.stop
++        or part.source_slice.start <= comment_source.start < part.source_slice.stop
++    ]
++    if starts.count(min(starts)) > 1:
++        return False
++    for source in (slice(line_start, comment_source.start), comment_source):
++        depth = 0
++        for raw_slice in _raw_slices_in(position, source):
++            if raw_slice.slice_type != "literal" and (
++                raw_slice.source_idx < source.start
++                or raw_slice.end_source_idx() > source.stop
++            ):
++                return False
++            depth += {"block_start": 1, "block_end": -1}.get(raw_slice.slice_type, 0)
++            if depth < 0 or (raw_slice.slice_type == "block_mid" and not depth):
++                return False
++        if depth:
++            return False
++    return True
++
++
+ def _fix_long_line_with_comment(
+     line_buffer: ReflowSequenceType,
+     elements: ReflowSequenceType,
+@@ -2199,6 +2267,50 @@
              elements[: last_elem_idx - 1] + [new_point] + elements[last_elem_idx:]
          )
          return elements, fixes_from_results(results)
 +
-+    # The moved comment is a new segment made from the rendered text, so a
-+    # template tag inside it would be lost or left behind. A comment that starts
-+    # the line and holds only rendered values keeps its source.
++    # The comment is written again from its rendered text. If it holds template
++    # code, use the source text instead and delete that range of the source.
++    source_text = None
 +    position = comment_seg.pos_marker
-+    if position and not position.is_literal():
-+        tags = [
-+            part.slice_type
-+            for part in position.templated_file.sliced_file
-+            if part.source_slice.start < position.source_slice.stop
-+            and part.source_slice.stop > position.source_slice.start
-+        ]
-+        if comment_seg is not first_seg or set(tags) - {"literal", "templated"}:
-+            reflow_logger.debug("    Unfixable because of a template tag.")
-+            return elements, []
-+    # The lexer keeps a tag that ends the comment apart from it, so look for one.
-+    if position and comment_seg.is_type("inline_comment"):
-+        source = position.templated_file.source_str
-+        end = source.find("\n", position.source_slice.stop)
-+        if source[position.source_slice.stop : end if end >= 0 else None].strip():
-+            reflow_logger.debug("    Unfixable because a template tag follows.")
-+            return elements, []
++    if position:
++        line_anchor = (
++            first_seg
++            if last_indent_idx is None
++            else elements[last_indent_idx + 1].segments[0]
++        )
++        if line_anchor.pos_marker and not line_anchor.pos_marker.is_literal():
++            if line_anchor is not comment_seg:
++                reflow_logger.debug("    Unfixable because the line starts rendered.")
++                return elements, []
++        comment_source = _whole_comment_source(position)
++        if not position.is_literal() or comment_source != position.source_slice:
++            if comment_seg is first_seg:
++                # It stays where it is. Only rendered values are safe to pass.
++                if comment_source != position.source_slice or any(
++                    raw_slice.slice_type not in ("literal", "templated")
++                    for raw_slice in _raw_slices_in(position, comment_source)
++                ):
++                    return elements, []
++            else:
++                # A leading comma after the comment moves to its front, where the
++                # source is deleted, so it would be lost. Leave that line alone.
++                near_comma = any(
++                    seg.is_type("comma")
++                    for element in elements[last_elem_idx + 1 : last_elem_idx + 3]
++                    for seg in element.segments
++                ) or any(
++                    seg.is_type("comma")
++                    and seg.pos_marker
++                    and seg.pos_marker.source_str() != seg.raw
++                    for element in line_buffer
++                    for seg in element.segments
++                )
++                if near_comma or not _movable_in_source(
++                    position, comment_source, line_anchor
++                ):
++                    reflow_logger.debug("    Unfixable because of a template tag.")
++                    return elements, []
++                source_text = position.templated_file.source_str[comment_source]
  
      # Otherwise we're moving it up and _before_ the line, which is
      # a little more involved (but also the default).
+@@ -2227,19 +2339,57 @@
+         prev_elems = elements[: last_indent_idx + 1]
+         anchor = elements[last_indent_idx + 1].segments[0]
+ 
+-    fixes.append(
+-        # NOTE: This looks a little convoluted, but we create
+-        # *before* a block here rather than *after* a point,
+-        # because the point may have been modified already by
+-        # reflow code and may not be a reliable anchor.
+-        LintFix.create_before(
+-            anchor,
+-            [
+-                comment_seg,
+-                *new_point.segments,
++    if source_text is not None:
++        assert position
++        gap = [ws for ws in line_buffer[-2].segments if ws.is_type("whitespace")]
++        gap_marker = gap[0].pos_marker if gap else None
++        fixes = [
++            LintFix.replace(
++                anchor,
++                [
++                    cast(RawSegment, comment_seg).edit(raw=source_text),
++                    *new_point.segments,
++                    cast(RawSegment, anchor).edit(
++                        source_fixes=[
++                            *anchor.source_fixes,
++                            SourceFix(
++                                "",
++                                slice(
++                                    (gap_marker or position).source_slice.start,
++                                    comment_source.stop,
++                                ),
++                                position.templated_slice,
++                            ),
++                        ]
++                    ),
++                ],
++            ),
++            *fixes,
++            # The markers of the tags that moved with the comment.
++            *[
++                LintFix.delete(seg)
++                for element in elements[(last_indent_idx or 0) :]
++                for seg in element.segments
++                if isinstance(seg, TemplateSegment)
++                and seg.pos_marker
++                and comment_source.start <= seg.pos_marker.source_slice.start
++                and seg.pos_marker.source_slice.stop <= comment_source.stop
+             ],
++        ]
++    else:
++        fixes.append(
++            # NOTE: This looks a little convoluted, but we create
++            # *before* a block here rather than *after* a point,
++            # because the point may have been modified already by
++            # reflow code and may not be a reliable anchor.
++            LintFix.create_before(
++                anchor,
++                [
++                    comment_seg,
++                    *new_point.segments,
++                ],
++            )
+         )
+-    )
+ 
+     elements = (
+         prev_elems

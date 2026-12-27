@@ -85,6 +85,48 @@ def test_a_comment_right_after_code_keeps_its_start(rules):
     for query, tag, limit in itertools.product(TOUCHING, TAGS, (80, 20)):
         sql = query % tag
         fixed = fix(sql, "before", rules, limit)
-        if squeeze(sql) != squeeze(fixed):
+        comment = squeeze(sql[min(sql.find(mark) for mark in ("--", "/*") if mark in sql):].split("\nfrom t\n")[0].split("*/")[0].split("\n")[0])
+        # The comment may move as a whole.
+        if comment not in squeeze(fixed) or sorted(squeeze(sql)) != sorted(squeeze(fixed)):
             broken.append((sql, fixed))
     assert not broken, f"{len(broken)} broken, the first: {broken[0]}"
+
+
+@pytest.mark.parametrize("tag", ["{{ foo }}", "{# n #}", "{% set z = 1 %}"])
+@pytest.mark.parametrize("gap", ["", " ", "   "])
+def test_the_indent_in_front_of_a_tag_is_replaced(tag, gap):
+    fixed = fix(f"SELECT\n    a,\n  {tag}{gap}b\nFROM t\n", "before", "LT02")
+    assert fixed == f"SELECT\n    a,\n    {tag}{gap}b\nFROM t\n"
+
+
+@pytest.mark.parametrize("tag", ["{{ foo }}", "{{ foo }}{{ 'v' }}", "{# n #}"])
+def test_an_operator_that_moves_past_a_tag_is_kept(tag):
+    sql = f"SELECT a -\n{tag}b\nFROM t\n"
+    assert sorted(squeeze(fix(sql, "before", "LT03"))) == sorted(squeeze(sql))
+
+
+def test_a_comma_after_a_comment_that_can_move_is_kept():
+    sql = "select\naa,\ncase when a = 1 then b1 end  --'{{ 'val' }}'\n ,c\nfrom t\n"
+    for limit in (25, 30, 40):
+        assert sorted(squeeze(fix(sql, "before", "LT01,LT02,LT03,LT04,LT05", limit))) == sorted(squeeze(sql))
+
+
+def test_a_comment_is_not_lost_in_front_of_a_rendered_value():
+    sql = "SELECT a -- c1\n, b\n{{ 'val' }}  -- c2\nFROM t\n"
+    for rules in ("LT05", "LT01,LT02,LT03,LT04,LT05"):
+        assert "-- c2" in fix(sql, "before", rules, 20)
+
+
+@pytest.mark.parametrize("comment", ["{{ 'val' }} words", "words {{ 'val' }}", "words {{ 'val' }} words", "{{ foo }}{{ 'val' }}"])
+@pytest.mark.parametrize("sql", ["select a, b from t -- %s\n", "select\n    a, -- %s\n    b\nfrom t\n", "  -- %s\nselect a from t\n", "select 1;\n    -- %s\nselect a from t\n"])
+def test_a_comment_with_rendered_values_is_kept_wherever_it_ends_up(sql, comment):
+    """The code before the repair never moved such a comment without losing the value."""
+    sql %= comment
+    for side, limit, rules in itertools.product(("before", "after"), (12, 20, 30, 40), ("LT05", "LT01,LT02,LT03,LT04,LT05")):
+        fixed = fix(sql, side, rules, limit)
+        assert f"-- {comment}" in fixed and sorted(squeeze(sql)) == sorted(squeeze(fixed)), (side, limit, rules, fixed)
+
+
+def test_a_block_that_is_not_rendered_is_not_written_twice():
+    sql = "SELECT a,b FROM t WHERE {% for i in [] %}c{% endfor %} x=1 AND y='lit'\n"
+    assert squeeze(fix(sql, "before", "LT01,LT02,LT03,LT04,LT05", 20)) == squeeze(sql)
