@@ -16,6 +16,7 @@
   "scope_note": "In scope, stated in issue.md: sqlfluff fix must keep all non-whitespace source text when a fixed statement holds template code (rendered values, block tags, Jinja comments), including template code inside a token, with the jinja templater, ansi or bigquery dialect and layout rules LT01-LT05. The candidate (Copilot) only skips empty rendered values; block tags and comments inside a token still produce deletion patches.",
   "merged_pr": "https://github.com/sqlfluff/sqlfluff/pull/7582 (Copilot), merged 2026-03-12; remaining defect reported in issue #8611 and fixed by maintainer PR #8615 (merged 2026-10-18). Found by our merged-AI-fixes search 12-20.",
   "issue_note": "issue.md is the reporter's text from sqlfluff issue #6261 (trimmed) followed by a section headed 'Benchmark scope clarification' added by us. The scope section states the requirement without listing the block-tag or comment inputs that break the candidate.",
+  "repair_note": "Both valid fixes were repaired on 2026-12-27. Added: the check from maintainer PR #8617 (LT05 no longer moves a comment with template tags up), placed so that trailing_comments = after keeps working; the same for a tag at the end of an inline comment (upstream issue #8616); and the position of an indent or dedent before a comment that touches the code in front of it, which made LT01, LT02, LT04 and LT05 delete the start of the comment. The last one is our own change. checks/references/check_sqlfluff_jinja_fix.py holds the checks.",
   "candidates": [
     {
       "side": "valid",

@@ -69,6 +69,31 @@ diff -ruN a/src/sqlfluff/core/parser/helpers.py b/src/sqlfluff/core/parser/helpe
 +        if later_marker.templated_slice.start != later_marker.templated_slice.stop:
 +            return later_marker.templated_slice.start < marker.templated_slice.start
 +    return False
+diff -ruN a/src/sqlfluff/core/parser/match_result.py b/src/sqlfluff/core/parser/match_result.py
+--- a/src/sqlfluff/core/parser/match_result.py
++++ b/src/sqlfluff/core/parser/match_result.py
+@@ -9,6 +9,7 @@
+ from typing import TYPE_CHECKING, Any, DefaultDict, Optional, Union
+ 
+ from sqlfluff.core.helpers.slice import slice_length
++from sqlfluff.core.parser.helpers import placeholder_precedes_its_token
+ from sqlfluff.core.parser.markers import PositionMarker
+ 
+ if TYPE_CHECKING:  # pragma: no cover
+@@ -19,7 +20,12 @@
+     segments: Sequence["BaseSegment"], idx: int
+ ) -> PositionMarker:
+     if idx < len(segments):
+-        _next_pos = segments[idx].pos_marker
++        _next = idx
++        # Go past a placeholder that sits inside the token after it, or this
++        # point would be inside that token as well.
++        while placeholder_precedes_its_token(segments, _next):
++            _next += 1
++        _next_pos = segments[_next].pos_marker
+         assert _next_pos, "Segments passed to .apply() should all have position."
+         return _next_pos.start_point_marker()
+     else:
 diff -ruN a/src/sqlfluff/core/parser/segments/base.py b/src/sqlfluff/core/parser/segments/base.py
 --- a/src/sqlfluff/core/parser/segments/base.py
 +++ b/src/sqlfluff/core/parser/segments/base.py
@@ -117,3 +142,35 @@ diff -ruN a/src/sqlfluff/core/parser/segments/base.py b/src/sqlfluff/core/parser
                          # NOTE: Use raw segments because it's more reliable.
                          end_point = fwd_seg.raw_segments[
                              0
+diff -ruN a/src/sqlfluff/utils/reflow/reindent.py b/src/sqlfluff/utils/reflow/reindent.py
+--- a/src/sqlfluff/utils/reflow/reindent.py
++++ b/src/sqlfluff/utils/reflow/reindent.py
+@@ -2199,6 +2199,28 @@
+             elements[: last_elem_idx - 1] + [new_point] + elements[last_elem_idx:]
+         )
+         return elements, fixes_from_results(results)
++
++    # The moved comment is a new segment made from the rendered text, so a
++    # template tag inside it would be lost or left behind. A comment that starts
++    # the line and holds only rendered values keeps its source.
++    position = comment_seg.pos_marker
++    if position and not position.is_literal():
++        tags = [
++            part.slice_type
++            for part in position.templated_file.sliced_file
++            if part.source_slice.start < position.source_slice.stop
++            and part.source_slice.stop > position.source_slice.start
++        ]
++        if comment_seg is not first_seg or set(tags) - {"literal", "templated"}:
++            reflow_logger.debug("    Unfixable because of a template tag.")
++            return elements, []
++    # The lexer keeps a tag that ends the comment apart from it, so look for one.
++    if position and comment_seg.is_type("inline_comment"):
++        source = position.templated_file.source_str
++        end = source.find("\n", position.source_slice.stop)
++        if source[position.source_slice.stop : end if end >= 0 else None].strip():
++            reflow_logger.debug("    Unfixable because a template tag follows.")
++            return elements, []
+ 
+     # Otherwise we're moving it up and _before_ the line, which is
+     # a little more involved (but also the default).
