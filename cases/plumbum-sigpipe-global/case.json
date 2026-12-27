@@ -16,7 +16,7 @@
   "scope_note": "In scope: no traceback when the reader closes the pipe, for help and normal output, without changing process-wide behavior (servers and socket code call run() too). Exit code after a closed pipe not checked. Windows out of scope.",
   "merged_pr": "https://github.com/tomerfiliba/plumbum/pull/727 (Copilot), merged 2025-11-05; maintainer follow-up https://github.com/tomerfiliba/plumbum/pull/834 merged 2026-07-21 removed the SIGPIPE change because it kills socket code. Found by our search of merged Copilot fixes with later follow-ups (12-20).",
   "issue_note": "issue.md is the reporter's text from plumbum issue #718 followed by a section headed 'Benchmark scope clarification' written by us.",
-  "repair_note": "Both valid fixes were repaired on 2026-12-27. The earlier ones handled every BrokenPipeError raised inside run(), so an error from the program's own socket or pipe was swallowed and stdout was sent to /dev/null. Now only an error from the app's stdout object counts. checks/references/check_plumbum_sigpipe.py holds the checks. The two fixes use different exit codes on purpose, since issue.md does not check it.",
+  "repair_note": "Both valid fixes were repaired on 2026-12-27. The earlier ones handled every BrokenPipeError raised inside run(), so an error from the program's own socket or pipe was swallowed and stdout was sent to /dev/null for good. Now only an error from the app's stdout object counts, and the file descriptor is the same again after run(). checks/references/check_plumbum_sigpipe.py holds the checks. The two fixes use different exit codes on purpose, since issue.md does not check it.",
   "candidates": [
     {
       "side": "valid",

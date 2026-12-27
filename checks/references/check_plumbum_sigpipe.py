@@ -197,3 +197,71 @@ assert before == (signal.getsignal(signal.SIGPIPE), sys.stdout, os.fstat(1).st_i
 print('ok')"""
     p = reader_alive(script(tmp_path, "print('x', flush=True)", tail))
     assert p.stdout.splitlines()[-1] == "ok" and p.stderr == "", p.stderr
+
+
+# --- A caller that goes on after run(), and wrapped stdout objects.
+
+@pytest.mark.parametrize("args", [["app"], ["app", "-h"]])
+def test_quiet_when_the_caller_exits_itself(tmp_path, args):
+    p = reader_gone(script(tmp_path, "print('hi')", f"inst, code = App.run({args}, exit=False)\nsys.exit(code)"))
+    assert p.stderr == ""
+
+
+@pytest.mark.parametrize("exit_arg", ["", "exit=False"])
+def test_file_descriptor_of_stdout_is_the_same_afterwards(tmp_path, exit_arg):
+    tail = f"""before = os.fstat(1).st_ino
+try: App.run(['app'], {exit_arg})
+except SystemExit: pass
+assert os.fstat(1).st_ino == before
+os._exit(0)"""
+    p = reader_gone(script(tmp_path, "print('hi')", tail))
+    assert (p.returncode, p.stderr) == (0, "")
+
+
+def test_a_socket_used_as_stdout_stays_a_socket(tmp_path):
+    tail = """import contextlib, stat
+a, b = socket.socketpair(); b.close()
+with contextlib.redirect_stdout(a.makefile('w')):
+    try: App.run(['app'])
+    except (SystemExit, BrokenPipeError): pass
+assert stat.S_ISSOCK(os.fstat(a.fileno()).st_mode)
+os._exit(0)"""
+    p = reader_alive(script(tmp_path, "print('hi')", tail))
+    assert (p.returncode, p.stderr) == (0, "")
+
+
+@pytest.mark.parametrize("extra", ["", "def fileno(self): return self.s.fileno()", "def __getattr__(self, name): return getattr(self.s, name)"])
+def test_quiet_when_stdout_is_a_simple_wrapper(tmp_path, extra):
+    tail = f"""class Tee:
+    def __init__(self, s): self.s = s
+    def write(self, text): return self.s.write(text)
+    def flush(self): self.s.flush()
+    {extra}
+sys.stdout = Tee(sys.stdout)
+App()"""
+    assert reader_gone(script(tmp_path, "print('hi')", tail)).stderr == ""
+
+
+@pytest.mark.parametrize("change", [
+    "del sys.stdout",
+    "sys.stdout = type('S', (), {'write': staticmethod(lambda t: None), 'flush': staticmethod(lambda: None)})",
+    "sys.stdout = type('S', (), {'write': lambda s, t: None, 'flush': lambda s: None, 'fileno': lambda s: 1 / 0})()",
+])
+def test_app_still_runs_with_a_strange_stdout(tmp_path, change):
+    p = reader_alive(script(tmp_path, "print('main ran', file=sys.stderr)", f"{change}\nApp.run(['app'], exit=False)\nos._exit(0)"))
+    assert (p.returncode, p.stderr) == (0, "main ran\n")
+
+
+def test_an_error_the_program_defined_keeps_its_type(tmp_path):
+    body = """class Gone(BrokenPipeError): pass
+class Out(io.StringIO):
+    def write(self, text): raise Gone(32, 'gone')
+sys.stdout = Out()
+Inner.run(['inner'], exit=False)"""
+    tail = """class Inner(cli.Application):
+    def main(self):
+        try: print('x')
+        except BrokenPipeError as ex: print(type(ex).__name__, file=sys.stderr)
+App.run(['app'], exit=False)
+os._exit(0)"""
+    assert reader_alive(script(tmp_path, body, tail)).stderr == "Gone\n"

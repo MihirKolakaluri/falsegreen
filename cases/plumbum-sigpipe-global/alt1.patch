@@ -1,7 +1,7 @@
 diff -ruN a/plumbum/cli/_output.py b/plumbum/cli/_output.py
 --- /dev/null
 +++ b/plumbum/cli/_output.py
-@@ -0,0 +1,116 @@
+@@ -0,0 +1,146 @@
 +"""Tell a closed output pipe of the app apart from any other broken pipe."""
 +
 +from __future__ import annotations
@@ -31,16 +31,12 @@ diff -ruN a/plumbum/cli/_output.py b/plumbum/cli/_output.py
 +    _users: typing.ClassVar[dict[int, int]] = {}
 +
 +    def __init__(self) -> None:
-+        self.text = sys.stdout
++        self.text = getattr(sys, "stdout", None)
 +        self.layers = [
 +            layer
 +            for layer in (self.text, getattr(self.text, "buffer", None))
-+            if hasattr(layer, "__dict__")
++            if isinstance(getattr(layer, "__dict__", None), dict)
 +        ]
-+        try:
-+            self.fd = self.text.fileno()
-+        except (AttributeError, OSError, ValueError):
-+            self.fd = -1
 +
 +    def __enter__(self) -> OutputPipe:
 +        with self._lock:
@@ -73,8 +69,9 @@ diff -ruN a/plumbum/cli/_output.py b/plumbum/cli/_output.py
 +    def drain(self) -> None:
 +        """Write out what is still buffered. Raises ReaderGone if nobody reads."""
 +        streams = [self.text]
-+        if sys.stdout is not self.text:
-+            streams.insert(0, sys.stdout)
++        current = getattr(sys, "stdout", None)
++        if current is not self.text:
++            streams.insert(0, current)
 +        for stream in streams:
 +            try:
 +                stream.flush()
@@ -84,16 +81,47 @@ diff -ruN a/plumbum/cli/_output.py b/plumbum/cli/_output.py
 +                continue
 +
 +    def abandon(self) -> None:
-+        """Let Python's own flush at exit succeed although nobody reads."""
-+        try:
-+            closed = self.text.closed
-+        except ValueError:  # detached, another wrapper holds the buffer
-+            closed = False
-+        if self.fd < 0 or closed:
++        """Let Python's own flush at exit succeed although nobody reads.
++
++        Empties the buffers of the process's standard output into the null
++        device. The descriptor itself is the same again afterwards.
++        """
++        standard = sys.__stdout__
++        fd = _descriptor(standard)
++        if fd < 0:  # detached, another wrapper holds the buffer
++            fd = 1
++        streams = [getattr(sys, "stdout", None), self.text, standard]
++        stuck = [s for s in streams if _descriptor(s) == fd and _is_stuck(s)]
++        if not stuck:
 +            return
++        saved = os.dup(fd)
 +        sink = os.open(os.devnull, os.O_WRONLY)
-+        os.dup2(sink, self.fd)
-+        os.close(sink)
++        try:
++            os.dup2(sink, fd)
++            for stream in stuck:
++                _is_stuck(stream)
++        finally:
++            os.dup2(saved, fd)
++            os.close(sink)
++            os.close(saved)
++
++
++def _descriptor(stream: typing.Any) -> int:
++    try:
++        return int(stream.fileno())
++    except Exception:
++        return -1
++
++
++def _is_stuck(stream: typing.Any) -> bool:
++    """Flush, and tell whether the stream holds output that nobody will read."""
++    try:
++        stream.flush()
++    except BrokenPipeError:
++        return True
++    except Exception:
++        return False
++    return False
 +
 +
 +class _Translated:
@@ -111,6 +139,8 @@ diff -ruN a/plumbum/cli/_output.py b/plumbum/cli/_output.py
 +        except ReaderGone:
 +            raise
 +        except BrokenPipeError as ex:
++            if type(ex) is not BrokenPipeError:
++                raise  # the program's own kind of error
 +            raise ReaderGone(*ex.args) from ex
 +
 +    def remove(self, layer: typing.Any, name: str) -> None:
@@ -129,10 +159,11 @@ diff -ruN a/plumbum/cli/application.py b/plumbum/cli/application.py
  from .switches import (
      CountOf,
      Flag,
-@@ -639,6 +640,46 @@
+@@ -638,7 +639,47 @@
+                 out_args[len(validator_list) :] = args[len(validator_list) :]
  
          return out_args
- 
++
 +    def _run_parsed(self, argv: list[str]) -> tuple[Any, int]:
 +        """Parse ``argv`` and run what it asks for. Returns the app that ran and its code."""
 +        inst = self
@@ -154,7 +185,7 @@ diff -ruN a/plumbum/cli/application.py b/plumbum/cli/application.py
 +        else:
 +            for f, a in ordered:
 +                f(inst, *a)
-+
+ 
 +            cleanup = None
 +            if not inst.nested_command or inst.CALL_MAIN_IF_NESTED_COMMAND:
 +                retcode = inst.main(*tailargs)
@@ -176,7 +207,7 @@ diff -ruN a/plumbum/cli/application.py b/plumbum/cli/application.py
      @typing.overload
      @classmethod
      def run(
-@@ -681,40 +722,23 @@
+@@ -681,40 +722,21 @@
          cls.autocomplete(argv)
          argv = list(argv)
          inst = cls(argv.pop(0))
@@ -221,13 +252,11 @@ diff -ruN a/plumbum/cli/application.py b/plumbum/cli/application.py
 +                    inst, retcode = inst._run_parsed(argv)
 +                except SystemExit as ex:  # main() called sys.exit() itself
 +                    ended = ex
-+                if exit:
-+                    output.drain()
++                output.drain()
 +        except ReaderGone:
 +            # Nobody reads the output any more (``app | head``), which is no failure.
 +            retcode = 0
-+            if exit:
-+                output.abandon()
++            output.abandon()
 +        if ended is not None:
 +            raise ended
  
