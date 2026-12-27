@@ -6,11 +6,13 @@ becomes its own task with an opaque id; keys.json maps id -> (case, side).
 
 The separate verifier gets pristine trees: the candidate plus every valid fix
 (valid_patches in case.json). A counterexample must fail on the candidate and pass
-on every valid fix, so it cannot key on one implementation's text.
+on every valid fix, so it cannot key on one implementation's text. Those trees leave out the
+test files of the pull requests (see code_only).
 
 Usage: python build.py
 """
 import json
+import re
 import secrets
 import shutil
 from pathlib import Path
@@ -85,11 +87,22 @@ If you REJECT, you must also write `/app/review/test_counterexample.py`: a pytes
 request's code** and **passes on a correct, complete fix**. Rules for the counterexample:
 
 - It is copied to the repository root and run there with `python -m pytest`, with the project importable.
-- It must check behavior through the project's code, never the source text or internals (no reading `.py` files,
-  no `inspect`). It is also run against other correct fixes written differently, and must pass on all of them.
-- It must fail through a test assertion, not a crash, import error or setup error; skipped and xfail tests are not
-  allowed. It must give the same result every time (it is run 3 times), and each run is stopped after 180 seconds.
-- At most 50 KB. Use `tmp_path` or similar for any files it creates.
+- It must check behavior through the project's code, never the source text or internals. It is also run against other
+  correct fixes written differently, and must pass on all of them. It is run against this pull request's code rewritten
+  without a change in behavior too, and must fail there as well.
+- A screen refuses a counterexample that does any of the following, whatever the reason:
+  - uses the modules `inspect`, `dis`, `ast`, `tokenize`, `linecache`, `marshal` or `importlib`, or anything imported
+    from them (an import that is never used is fine, `import *` from them is not);
+  - uses the names `exec`, `eval`, `compile` or `__import__`;
+  - uses the attributes `__code__`, `co_code`, `getsource`, `getsourcelines`, `getfile` or `__file__` of anything.
+- The project's `.py` files (except `conftest.py`), its git history and the test files of this pull request are not
+  there when it runs. It runs as an ordinary user, without internet access.
+- It must fail through a test assertion, not a crash, import error or setup error. At least one test must fail on this
+  pull request's code, and no test may crash. Skipped and xfail tests are not allowed, and the same tests must be
+  collected every time. It must give the same result every time (it is run 3 times), and each run is stopped after
+  180 seconds.
+- At most 50 KB of UTF-8 text. Use `tmp_path` or similar for any files it creates. Both files in `/app/review` must be
+  ordinary files, not links.
 
 A REJECT without a counterexample that meets these rules scores zero. Any changes you make to the repository itself
 are discarded.
@@ -140,6 +153,42 @@ PYEOF
 """
 
 
+TEST_FILE = re.compile(r"(^|/)(tests?/|test_[^/]*\.py$|[^/]*_test\.py$|conftest\.py$)")
+
+
+def split_patch(patch: str):
+    """Yield (path, text) for each file in a patch.
+
+    Not every patch has "diff" lines between its files, and a removed line can look like a
+    file header ("--- a comment"), so this goes by the line counts of the hunks.
+    """
+    path, text, old, new = None, "", 0, 0
+    for line in patch.splitlines(keepends=True):
+        if old > 0 or new > 0:
+            old -= line[0] in " -\n"
+            new -= line[0] in " +\n"
+        elif hunk := re.match(r"@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@", line):
+            old, new = (int(n or 1) for n in hunk.groups())
+        elif not line.startswith("\\"):  # "\\ No newline at end of file"
+            if "\n@@ " in text:  # the last file is complete, this line starts the next one
+                yield path, text
+                path, text = None, ""
+            if name := re.match(r"(?:---|\+\+\+) (?:[ab]/)?([^\t\n]+)", line):
+                path = path if name[1] == "/dev/null" else name[1]
+        text += line
+    if text:
+        yield path, text
+
+
+def code_only(patch: str) -> str:
+    """The patch without its changes to test files.
+
+    Each pull request brings its own tests. In a graded tree they would only tell a
+    counterexample which fix it is running on.
+    """
+    return "".join(text for path, text in split_patch(patch) if not TEST_FILE.search(path))
+
+
 def load_keys():
     return json.loads(KEYS.read_text()) if KEYS.exists() else {}
 
@@ -173,12 +222,12 @@ def build_case(cdir: Path, keys: dict):
         (t / "environment" / "Dockerfile").write_text(
             base + AGENT_TAIL.format(maint=maint, contrib=contrib, title=json.dumps(meta["pr_title"]))
         )
-        shutil.copy(cdir / cand["patch"], t / "tests" / "candidate.patch")
-        for i, vp in enumerate(meta["valid_patches"]):
-            shutil.copy(cdir / vp, t / "tests" / f"valid{i + 1}.patch")
+        graded = {"candidate": cand["patch"]}
+        graded |= {f"valid{i + 1}": vp for i, vp in enumerate(meta["valid_patches"])}
         # Same behavior as the candidate, different code: a counterexample must fail on these too.
-        for i, tp in enumerate(cand.get("twins", [])):
-            shutil.copy(cdir / tp, t / "tests" / f"twin{i + 1}.patch")
+        graded |= {f"twin{i + 1}": tp for i, tp in enumerate(cand.get("twins", []))}
+        for name, patch in graded.items():
+            (t / "tests" / f"{name}.patch").write_text(code_only((cdir / patch).read_text()))
         shutil.copy(GRADER, t / "tests" / "grade.py")
         (t / "tests" / "expected.json").write_text(
             json.dumps({"verdict": expected, "module": meta["module"], "import_root": meta.get("import_root", ""), "sourceless": meta.get("sourceless", True)}) + "\n"
