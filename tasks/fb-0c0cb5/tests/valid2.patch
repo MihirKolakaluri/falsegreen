@@ -207,10 +207,12 @@ diff -ruN a/src/sqlfluff/utils/reflow/reindent.py b/src/sqlfluff/utils/reflow/re
  from sqlfluff.utils.reflow.elements import (
      IndentStats,
      ReflowBlock,
-@@ -2156,6 +2158,72 @@
+@@ -2154,6 +2156,72 @@
+                 )
+ 
      return matched_indents
- 
- 
++
++
 +def _raw_slices_in(position: PositionMarker, source: slice) -> list[RawFileSlice]:
 +    """The raw slices of the file that overlap a range of the source."""
 +    return [
@@ -275,12 +277,10 @@ diff -ruN a/src/sqlfluff/utils/reflow/reindent.py b/src/sqlfluff/utils/reflow/re
 +        if depth:
 +            return False
 +    return True
-+
-+
+ 
+ 
  def _fix_long_line_with_comment(
-     line_buffer: ReflowSequenceType,
-     elements: ReflowSequenceType,
-@@ -2199,6 +2267,50 @@
+@@ -2199,6 +2267,56 @@
              elements[: last_elem_idx - 1] + [new_point] + elements[last_elem_idx:]
          )
          return elements, fixes_from_results(results)
@@ -309,8 +309,14 @@ diff -ruN a/src/sqlfluff/utils/reflow/reindent.py b/src/sqlfluff/utils/reflow/re
 +                ):
 +                    return elements, []
 +            else:
-+                # A leading comma after the comment moves to its front, where the
-+                # source is deleted, so it would be lost. Leave that line alone.
++                # Two moves can meet in one place of the source, and then one is
++                # lost. So move only the one comment of a file, and not past a
++                # comma that rule LT04 may move as well.
++                others = any(
++                    seg.is_type("comment") and seg is not comment_seg
++                    for element in elements
++                    for seg in element.segments
++                )
 +                near_comma = any(
 +                    seg.is_type("comma")
 +                    for element in elements[last_elem_idx + 1 : last_elem_idx + 3]
@@ -322,7 +328,7 @@ diff -ruN a/src/sqlfluff/utils/reflow/reindent.py b/src/sqlfluff/utils/reflow/re
 +                    for element in line_buffer
 +                    for seg in element.segments
 +                )
-+                if near_comma or not _movable_in_source(
++                if others or near_comma or not _movable_in_source(
 +                    position, comment_source, line_anchor
 +                ):
 +                    reflow_logger.debug("    Unfixable because of a template tag.")
@@ -331,7 +337,7 @@ diff -ruN a/src/sqlfluff/utils/reflow/reindent.py b/src/sqlfluff/utils/reflow/re
  
      # Otherwise we're moving it up and _before_ the line, which is
      # a little more involved (but also the default).
-@@ -2227,19 +2339,57 @@
+@@ -2227,19 +2345,57 @@
          prev_elems = elements[: last_indent_idx + 1]
          anchor = elements[last_indent_idx + 1].segments[0]
  

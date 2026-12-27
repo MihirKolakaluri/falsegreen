@@ -13,7 +13,7 @@ diff -ruN a/plumbum/cli/application.py b/plumbum/cli/application.py
  import typing
  from collections import defaultdict
  from textwrap import TextWrapper
-@@ -42,6 +44,123 @@
+@@ -42,6 +44,115 @@
  T = TypeVar("T")
  
  
@@ -35,7 +35,10 @@ diff -ruN a/plumbum/cli/application.py b/plumbum/cli/application.py
 +    return call
 +
 +
-+def _came_from_stdout(ex: BrokenPipeError) -> bool:
++def _came_from_stdout(ex: BaseException) -> bool:
++    inner = getattr(ex, "exceptions", None)
++    if isinstance(inner, tuple) and inner:  # an exception group
++        return all(map(_came_from_stdout, inner))
 +    return getattr(ex, _STDOUT_MARK, False)
 +
 +
@@ -93,7 +96,7 @@ diff -ruN a/plumbum/cli/application.py b/plumbum/cli/application.py
 +        except BrokenPipeError as ex:
 +            if _came_from_stdout(ex):
 +                raise
-+        except (AttributeError, OSError, ValueError):
++        except Exception:
 +            # No stdout, a closed one, or an error Python reports at exit anyway.
 +            pass
 +
@@ -101,43 +104,32 @@ diff -ruN a/plumbum/cli/application.py b/plumbum/cli/application.py
 +def _discard_pending_output(stdout: Any) -> None:
 +    """Drop what the gone reader never took, so Python's flush at exit is quiet.
 +
-+    Only the process's own standard output is flushed at exit. Its descriptor
-+    points to the null device while the buffer is emptied and is then put back,
-+    so a caller that goes on after ``run()`` finds it as it was.
++    The bytes wait in the binary layer. While they are flushed, the layer below
++    it takes them and does nothing. The file descriptor is never touched, since
++    other threads and the caller may still use it.
 +    """
-+    try:
-+        fd = sys.__stdout__.fileno()  # type: ignore[union-attr]
-+    except Exception:
-+        fd = 1  # e.g. detached: its buffer lives on in another wrapper
 +    for stream in (getattr(sys, "stdout", None), stdout, sys.__stdout__):
 +        try:
-+            if stream is None or stream.fileno() != fd:
-+                continue
-+        except Exception:
-+            continue  # it has no descriptor, so it does not hold bytes for this one
-+        try:
-+            stream.flush()
++            stream.flush()  # type: ignore[union-attr]
 +        except BrokenPipeError:
 +            pass
 +        except Exception:
 +            continue
 +        else:
 +            continue
-+        with contextlib.suppress(OSError):
-+            before = os.dup(fd)
++        raw = getattr(getattr(stream, "buffer", None), "raw", None)
++        with _hook_lock, contextlib.suppress(Exception):
++            raw.write = len  # type: ignore[union-attr]
 +            try:
-+                with open(os.devnull, "wb") as devnull:
-+                    os.dup2(devnull.fileno(), fd)
-+                stream.flush()
++                stream.flush()  # type: ignore[union-attr]
 +            finally:
-+                os.dup2(before, fd)
-+                os.close(before)
++                del raw.write  # type: ignore[union-attr]
 +
 +
  class ShowHelp(SwitchError):
      pass
  
-@@ -682,39 +801,63 @@
+@@ -682,40 +793,64 @@
          argv = list(argv)
          inst = cls(argv.pop(0))
          retcode = 0
@@ -208,10 +200,10 @@ diff -ruN a/plumbum/cli/application.py b/plumbum/cli/application.py
 +
 +                    if retcode is None:
 +                        retcode = 0
-+
+ 
 +                # Surface a closed pipe now, while it can still be handled.
 +                _flush_stdout(stdout)
-+        except BrokenPipeError as ex:
++        except Exception as ex:
 +            # Only the app's own output counts. A socket or pipe that the program
 +            # opened itself is the caller's business, so that error goes on.
 +            if not _came_from_stdout(ex):
@@ -229,6 +221,7 @@ diff -ruN a/plumbum/cli/application.py b/plumbum/cli/application.py
 +            except BrokenPipeError:
 +                _discard_pending_output(stdout)
 +            raise
- 
++
          if exit:
              sys.exit(retcode)
+         else:

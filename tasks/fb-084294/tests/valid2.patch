@@ -1,12 +1,11 @@
 diff -ruN a/plumbum/cli/_output.py b/plumbum/cli/_output.py
 --- /dev/null
 +++ b/plumbum/cli/_output.py
-@@ -0,0 +1,146 @@
+@@ -0,0 +1,136 @@
 +"""Tell a closed output pipe of the app apart from any other broken pipe."""
 +
 +from __future__ import annotations
 +
-+import os
 +import sys
 +import typing
 +from threading import Lock
@@ -77,40 +76,31 @@ diff -ruN a/plumbum/cli/_output.py b/plumbum/cli/_output.py
 +                stream.flush()
 +            except ReaderGone:
 +                raise
-+            except (AttributeError, OSError, ValueError):
++            except Exception:
 +                continue
 +
 +    def abandon(self) -> None:
-+        """Let Python's own flush at exit succeed although nobody reads.
-+
-+        Empties the buffers of the process's standard output into the null
-+        device. The descriptor itself is the same again afterwards.
-+        """
-+        standard = sys.__stdout__
-+        fd = _descriptor(standard)
-+        if fd < 0:  # detached, another wrapper holds the buffer
-+            fd = 1
-+        streams = [getattr(sys, "stdout", None), self.text, standard]
-+        stuck = [s for s in streams if _descriptor(s) == fd and _is_stuck(s)]
-+        if not stuck:
-+            return
-+        saved = os.dup(fd)
-+        sink = os.open(os.devnull, os.O_WRONLY)
-+        try:
-+            os.dup2(sink, fd)
-+            for stream in stuck:
-+                _is_stuck(stream)
-+        finally:
-+            os.dup2(saved, fd)
-+            os.close(sink)
-+            os.close(saved)
++        """Let Python's own flush at exit succeed although nobody reads."""
++        for stream in (getattr(sys, "stdout", None), self.text, sys.__stdout__):
++            if _is_stuck(stream):
++                # Let the buffer empty itself into nothing. The descriptor stays
++                # as it is, as other threads and the caller may use it.
++                raw = getattr(getattr(stream, "buffer", None), "raw", None)
++                with self._lock:
++                    try:
++                        vars(raw)["write"] = memoryview.__len__
++                        _is_stuck(stream)
++                        vars(raw).pop("write", None)
++                    except TypeError:
++                        pass  # nothing below that could be stuck
 +
 +
-+def _descriptor(stream: typing.Any) -> int:
-+    try:
-+        return int(stream.fileno())
-+    except Exception:
-+        return -1
++def only_reader_gone(ex: BaseException) -> bool:
++    """Whether the error is a ReaderGone, or a group of nothing else."""
++    parts = getattr(ex, "exceptions", None)
++    if isinstance(parts, tuple) and parts:
++        return all(only_reader_gone(part) for part in parts)
++    return isinstance(ex, ReaderGone)
 +
 +
 +def _is_stuck(stream: typing.Any) -> bool:
@@ -155,15 +145,14 @@ diff -ruN a/plumbum/cli/application.py b/plumbum/cli/application.py
  from plumbum.colorlib.styles import Style
  from plumbum.lib import getdoc
  
-+from ._output import OutputPipe, ReaderGone
++from ._output import OutputPipe, only_reader_gone
  from .switches import (
      CountOf,
      Flag,
-@@ -638,7 +639,47 @@
-                 out_args[len(validator_list) :] = args[len(validator_list) :]
+@@ -639,6 +640,46 @@
  
          return out_args
-+
+ 
 +    def _run_parsed(self, argv: list[str]) -> tuple[Any, int]:
 +        """Parse ``argv`` and run what it asks for. Returns the app that ran and its code."""
 +        inst = self
@@ -185,7 +174,7 @@ diff -ruN a/plumbum/cli/application.py b/plumbum/cli/application.py
 +        else:
 +            for f, a in ordered:
 +                f(inst, *a)
- 
++
 +            cleanup = None
 +            if not inst.nested_command or inst.CALL_MAIN_IF_NESTED_COMMAND:
 +                retcode = inst.main(*tailargs)
@@ -207,7 +196,7 @@ diff -ruN a/plumbum/cli/application.py b/plumbum/cli/application.py
      @typing.overload
      @classmethod
      def run(
-@@ -681,40 +722,21 @@
+@@ -681,40 +722,23 @@
          cls.autocomplete(argv)
          argv = list(argv)
          inst = cls(argv.pop(0))
@@ -253,7 +242,9 @@ diff -ruN a/plumbum/cli/application.py b/plumbum/cli/application.py
 +                except SystemExit as ex:  # main() called sys.exit() itself
 +                    ended = ex
 +                output.drain()
-+        except ReaderGone:
++        except Exception as ex:
++            if not only_reader_gone(ex):
++                raise
 +            # Nobody reads the output any more (``app | head``), which is no failure.
 +            retcode = 0
 +            output.abandon()
