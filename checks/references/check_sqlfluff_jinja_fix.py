@@ -130,3 +130,15 @@ def test_a_comment_with_rendered_values_is_kept_wherever_it_ends_up(sql, comment
 def test_a_block_that_is_not_rendered_is_not_written_twice():
     sql = "SELECT a,b FROM t WHERE {% for i in [] %}c{% endfor %} x=1 AND y='lit'\n"
     assert squeeze(fix(sql, "before", "LT01,LT02,LT03,LT04,LT05", 20)) == squeeze(sql)
+
+
+@pytest.mark.parametrize("sql,limit", [
+    ("with x as (\n    select a, b -- inner {% if true %}c{% endif %} note\n    from t -- se{% raw %}c{% endraw %}con\n{% if v %} d{% endif %}\n)\nselect a from x -- note here\n", 40),
+    ("SELECT\n    case when a = 1 then 2 -- whe{% if false %}c{% endif %}n\n    else 3 end as z -- else{% for i in [] %}c{% endfor %}\nFROM t join u --{% set z = 1 %} join\non t.a=u.a\n", 40),
+])
+def test_several_comments_with_template_code_are_all_kept(sql, limit):
+    for rules in ("LT05", "LT02,LT05", "LT01,LT02,LT03,LT04,LT05"):
+        fixed = squeeze(fix(sql, "before", rules, limit))
+        for line in sql.splitlines():
+            if "--" in line:
+                assert squeeze(line[line.index("--"):]) in fixed
