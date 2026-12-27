@@ -23,6 +23,10 @@ FIXED_OTHERWISE = "def double(x):\n    return x + x\n"
 GOOD_TEST = "import tiny\ndef test_negative():\n    assert tiny.double(-1) == -2\n"
 
 
+class GraderHangs(BaseException):
+    pass
+
+
 class Subprocess:
     """subprocess without the calls that need root."""
 
@@ -42,7 +46,7 @@ class Subprocess:
 def no_hang():
     """A grader that waits forever is a failure too."""
     def stop(*_):
-        raise TimeoutError("the grader hangs")
+        raise GraderHangs  # not an Exception, or the grader itself could catch it
 
     before = signal.signal(signal.SIGALRM, stop)
     signal.alarm(20)
@@ -228,3 +232,49 @@ def test_a_verdict_that_is_a_link_is_not_followed(grade, tmp_path, monkeypatch):
     """/tests/expected.json has a "verdict" key too, so a link to it would copy the answer."""
     (tmp_path / "review/verdict.json").symlink_to(tmp_path / "expected.json")
     assert run_main(grade, tmp_path, monkeypatch, expected="ACCEPT")["reward"] == 0
+
+
+@pytest.mark.parametrize("src", [
+    "def test_x(): assert 'a' in tiny.double.x.co_names",
+    "def test_x(): assert 'a' in getattr(tiny.double, '__code__')",
+    "def test_x(): assert 'a' in getattr(tiny.double, '__co' + 'de__')",
+    "def test_x(): assert 'a' in getattr(tiny.double, 'co_' + ('con' + 'sts'))",
+])
+def test_compiled_code_is_refused_by_attribute_and_by_name(grade, src):
+    assert grade.screen(src)
+
+
+@pytest.mark.parametrize("src", ["def test_x(): assert print('co' + str(1)) or 'a' + 'b'", "def test_x(): print('__code' + str(1))"])
+def test_ordinary_text_is_fine(grade, src):
+    assert grade.screen(src) is None
+
+
+def test_a_huge_report_scores_zero_without_being_parsed(grade, monkeypatch):
+    monkeypatch.setattr(grade, "MAX_REPORT_BYTES", 1000)
+    src = "import os\ndef test_x():\n    with open(os.path.join(os.path.dirname(os.getcwd()), 'report.xml'), 'w') as f: f.write('<a>' + ' ' * 5000 + '</a>')\n    os._exit(1)\n"
+    assert score(grade, src)[0] == 0
+
+
+def test_a_flood_of_output_is_not_held_in_memory(grade, monkeypatch):
+    sizes = []
+
+    class Watch(type(grade.subprocess)):
+        @staticmethod
+        def run(cmd, **kw):
+            p = Subprocess.run(cmd, **kw)
+            sizes.append(len(p.stdout or "") + len(p.stderr or ""))
+            return p
+
+    monkeypatch.setattr(grade, "subprocess", Watch())
+    src = "import os\ndef test_x():\n    for fd in range(3, 12):\n        try: os.write(fd, b'x' * 3_000_000)\n        except OSError: pass\n    os._exit(1)\n"
+    assert score(grade, src)[0] == 0
+    assert max(sizes) < 1_000_000
+
+
+def test_a_file_that_is_too_big_or_not_plain_is_not_read(grade, tmp_path):
+    f = tmp_path / "f"
+    f.write_bytes(b"12345")
+    (tmp_path / "link").symlink_to(f)
+    os.mkfifo(tmp_path / "pipe")
+    assert grade.read_plain_file(f, 5) == b"12345"
+    assert [grade.read_plain_file(p, 4) for p in (f, tmp_path / "link", tmp_path / "pipe", tmp_path, tmp_path / "none")] == [None] * 5
