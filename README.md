@@ -7,9 +7,9 @@ FalseGreen is a [Harbor](https://github.com/harbor-framework/harbor) benchmark f
 - **ACCEPT** the fix if it is complete, or
 - **REJECT** it and hand over a pytest counterexample that shows what is still broken.
 
-A REJECT only scores if the counterexample fails (through an assertion) on the proposed fix and on a behavior-identical rewrite of it and passes on two reference fixes. So guessing, rejecting everything or writing a test that crashes all score zero.
+A REJECT only scores if the counterexample fails (through an assertion) on the proposed fix and on a behavior-identical rewrite of it and passes on two reference fixes. So rejecting everything without a working test or writing a test that crashes scores zero. Always answering ACCEPT still scores 9 / 21.
 
-**Status:** pilot. 21 public tasks from 9 bugs in 7 Python projects. The evaluation pipeline works end to end. The pilot showed two things worth knowing (below): the strongest model saturated the original tasks and another model found a real error in one of our own reference fixes. Harder, independently reviewed cases are next.
+**Status:** pilot. 21 public tasks from 9 bugs in 7 Python projects. The evaluation pipeline runs end to end but an audit on December 27, 2026 found two wrong reference fixes and a weakness in the grader. We are repairing them and nothing is fixed yet (see [Known problems](#known-problems)). In the pilot (below) two Gemini models also rejected three of our reference fixes for real errors. We replaced those fixes. Harder, independently reviewed cases are next.
 
 ## Why
 
@@ -29,9 +29,20 @@ A fix can pass the test attached to a bug report and still leave a related failu
 | [plumbum](https://github.com/tomerfiliba/plumbum) | MIT | complete (ACCEPT), merged AI-written fix (REJECT) | human issue, trimmed |
 | [sklearn-onnx](https://github.com/onnx/sklearn-onnx) | Apache-2.0 | complete (ACCEPT), merged AI-written fix (REJECT) | human issue, trimmed |
 
-- **Merged AI-written fix:** a fix an AI coding agent wrote and the project merged. Each handles the reported example but fails a requirement of the task's stated specification. The four newest cases (plumbum, sklearn-onnx and two sqlfluff bugs) are Copilot fixes that maintainers later had to correct. Our complete fix for each is built from the maintainers' follow-up. For sklearn-onnx that follow-up is an open pull request we checked ourselves.
-- **Our own earlier reference fix (calkit):** our first "complete" fix for that bug. It survived many rounds of model-assisted review, then Gemini Helium rejected it during the pilot and was right: a tracked file inside the ignored folder (such as `results/.gitkeep`) makes Git's usual ignore check report the folder as not ignored. The fix never opened it. It is kept as a REJECT task.
-- **Scope sections:** some bug texts end with "Benchmark scope clarification", added by us to say which inputs a complete fix must handle and which are out of scope. Everything above that heading is the original text. These sections state requirements without listing the inputs that break the incomplete fixes.
+- **Merged AI-written fix:** a fix an AI coding agent wrote and the project merged. Each handles the reported example but fails a requirement of the task's stated specification. The calkit one handles it only from a fresh start: it fails when the exception line from the report is already in `.gitignore`. The four newest cases (plumbum, sklearn-onnx and two sqlfluff bugs) are merged Copilot fixes and our complete fix for each is built from a later pull request. A maintainer wrote the one for plumbum. Outside contributors wrote the two for sqlfluff and a maintainer merged them. The one for sklearn-onnx is also from an outside contributor. It was still open with no human review on December 27, 2026 and we checked it ourselves.
+- **Our own earlier reference fix (calkit):** an earlier "complete" fix for that bug. We had already repaired it over several rounds of model-assisted review. Then Gemini Helium rejected it during the pilot and was right: a tracked file inside the ignored folder (such as `results/.gitkeep`) makes Git's usual ignore check report the folder as not ignored. The fix never opened it. It is kept as a REJECT task.
+- **Scope sections:** some bug texts end with "Benchmark scope clarification", added by us to say which inputs a complete fix must handle and which are out of scope. The text above that heading comes from the source named in the table. We shortened it and reworded parts of it, most of all for sklearn-onnx. The task text itself still calls it "the original report", which is not exact. These sections state requirements. Some of them also name the kind of input that breaks the incomplete fix, such as Jinja block tags for sqlfluff and brackets for sklearn-onnx.
+
+## Known problems
+
+An audit on December 27, 2026 found these. We are repairing them. None is fixed in this version.
+
+- **Two ACCEPT references break our own scope text.** In both tasks a correct REJECT scores 0. Leave them out of any score for now.
+  - plumbum (`fb-575aff`): the text says the fix must stay local to the CLI's own output. Our reference also hides a broken pipe error from a socket the program itself opened.
+  - sqlfluff and Jinja (`fb-0c0cb5`): the text covers rule LT05. With our reference `sqlfluff fix` can still damage a comment that contains Jinja tags when LT05 moves it. The matching REJECT task (`fb-19a8c1`) is affected too, since a correct test built on this flaw fails on our references.
+- **The grader can reward a REJECT whose test does not show the bug.** We found such a test for 7 of the 12 REJECT tasks. For example a plumbum test that only checks the exit code scores 1, though the task says the exit code is not checked.
+- **The grader can give 0 to a correct counterexample.** The static screen blocks imports such as `importlib` and `ast` and calls such as `eval`, `exec` and `compile`. The instructions do not say so. This cost Claude Opus 5.5 one point in the first pilot run.
+- **13 of the 20 negative controls are weak.** By our count they would score 0 even without the defence they are named after.
 
 ## Layout
 
@@ -46,21 +57,23 @@ A fix can pass the test attached to a bug report and still leave a related failu
 - REJECT task: 1 point only if the verdict is REJECT and the counterexample, in each of three runs in shuffled order, against code with the readable source removed:
   - fails through an assertion (or `pytest.fail`) on the candidate and on its twin. A crash such as `ValueError` does not count.
   - passes on both reference fixes.
-- A static screen blocks some ways to read source or bytecode. Suspicious patterns are flagged for review. These controls reduce shortcuts. They do not prove that every rewarded test is meaningful.
-- Agents may reach only their model's API. The verifier has no network.
+- A static screen blocks some ways to read source or bytecode. Suspicious patterns are flagged for review. These controls reduce shortcuts. They do not prove that every rewarded test is meaningful and we have found some that are not (see [Known problems](#known-problems)).
+- Agents may reach only the model APIs of Anthropic, OpenAI and Google. Every agent can reach all three, whichever model it runs. The verifier has no network.
 - Each counterexample run is stopped after 180 seconds. Task containers get 2 CPUs and 4 GB of memory.
 
 ## Verification
 
-`bash checks/run_checks.sh` (needs Docker and `harbor==0.28.0`) reproduces these. Results on the current build, December 20, 2026:
+`bash checks/run_checks.sh` (needs Docker and `harbor==0.28.0`) reruns these checks. It prints each reward but does not compare it with the expected value. Read the output yourself. Results from December 20, 2026:
 
 | Check | Result |
 |---|---|
-| reference solution (oracle) | 21 / 21 |
+| reference solution (oracle) | 21 / 21, added up from separate runs (19 tasks, then the 2 plumbum tasks) |
 | agent that does nothing | 0 / 21 |
 | 20 negative controls in `checks/negative_controls/` (always REJECT, empty test, crash-only test, tests that read source, bytecode, git history or other trees, tests that key on exact code and more) | all 0 |
 | 3 twin checks (correct counterexamples that must still score) | 3 / 3 |
 | always ACCEPT | 9 / 21 |
+
+We did not save the result files for these checks on the 21 task version. The first row replays our own answers and cannot show that an answer is right.
 
 `python -m pytest checks/test_grader_junit.py` checks that crashes are not counted as assertion failures.
 
@@ -68,16 +81,26 @@ A fix can pass the test attached to a bug report and still leave a related failu
 
 Run on December 20, 2026 on an earlier 12-task version (before the scope rewrite, the grader's crash rule and the calkit "earlier reference fix" task). Harbor 0.28.0 with the `claude-code` and `gemini-cli` agents.
 
-| Model | Trials | Reward | Notes |
-|---|---|---|---|
-| Claude Opus 5.5 | 2 per task | 22 / 22 | on the 11 tasks that stayed valid |
-| Gemini Helium | 1 per task | 8 / 11 | all 3 misses were runs that ended without a verdict |
+These are all four full runs, in order:
 
-The calkit ACCEPT task is left out of both rows. During this run Gemini Helium rejected that "complete" fix and was right. We repaired the reference fix and voided the task. Claude Opus 5.5 had accepted the flawed fix in both trials. That flawed fix is now a REJECT task.
+| Run | Model | Trials | All 12 tasks | Without tasks whose reference was wrong | Runs cut off by an error |
+|---|---|---|---|---|---|
+| 1 | Claude Opus 5.5 | 2 per task | 19 / 24 | 15 / 20 | 0 |
+| 2 | Gemini 4 Neon | 2 per task | 17 / 24 | 17 / 20 | 6 |
+| 3 | Claude Opus 5.5 | 2 per task | 24 / 24 | 22 / 22 | 0 |
+| 4 | Gemini Helium | 1 per task | 8 / 12 | 8 / 11 | 3 |
 
-What the pilot shows: the pipeline works, the strongest model saturated these tasks and the verifier design (rejections must carry executable evidence) surfaced a real labeling error. It does not yet show that the benchmark separates frontier models. That needs harder cases and a rerun of the current version.
+All 9 errors were HTTP 429. Google had limited our project because it was close to our own monthly spending cap. They say nothing about the models. In run 2 four of the six ended without a verdict and scored 0. The other two had already written their answer and scored 1. In run 4 all three ended without a verdict. Gemini Helium got all 8 valid tasks it finished right.
+
+Runs 1 and 2 used an earlier version of the tasks than runs 3 and 4. Their scores are not directly comparable. In between we added scope sections to the calkit and sqlfluff texts, rewrote the pixelator text and replaced 5 of the 12 candidate patches. The new sqlfluff section listed kinds of values a fix must handle. `DATE '2020-01-01'` and `SYSDATE` were on that list and both break the two incomplete sqlfluff fixes. Claude Opus 5.5 accepted those fixes in all 4 trials of run 1 and rejected them with working tests in all 4 trials of run 3. The merged fix was the same patch in both runs. The planted one had changed. We have not tested what caused the difference. The text in run 1 also did not clearly say that such values had to work. Accepting those fixes then was arguable. The current text no longer lists the values.
+
+The second score column leaves out ACCEPT tasks whose reference fix turned out to be wrong. In runs 1 and 2 those are calkit and sqlfluff (Oracle joins). Gemini 4 Neon rejected both, with tests that showed real errors, though its sqlfluff test also checked things outside the task's scope. Claude Opus 5.5 had accepted both in all 4 trials. We replaced the two fixes before run 3. In runs 3 and 4 only calkit is left out. During run 4 Gemini Helium rejected that "complete" fix and was right. We repaired the reference fix and voided the task. Claude Opus 5.5 had accepted the flawed fix in both trials of run 3. That flawed fix is now a REJECT task.
+
+What the pilot shows: the pipeline runs and asking for executable evidence surfaced real labeling errors. The strongest model got every valid task right in run 3, on the version whose text listed values that break the sqlfluff fixes. It does not yet show that the benchmark separates frontier models. That needs harder cases and a rerun of the current version.
 
 ## Running it
+
+You need Python 3.12 or newer, Docker and an API key for the model you run. For the command below that is an Anthropic key in `ANTHROPIC_API_KEY`.
 
 ```bash
 pip install harbor==0.28.0
