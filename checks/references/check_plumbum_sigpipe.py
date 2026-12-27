@@ -265,3 +265,33 @@ Inner.run(['inner'], exit=False)"""
 App.run(['app'], exit=False)
 os._exit(0)"""
     assert reader_alive(script(tmp_path, body, tail)).stderr == "Gone\n"
+
+
+def test_threads_that_run_at_once_leave_the_file_descriptor_alone(tmp_path):
+    tail = """before = os.fstat(1)[:3]
+seen = set()
+def many():
+    for _ in range(200):
+        App.run(['app'], exit=False); seen.add(os.fstat(1)[:3])
+ts = [threading.Thread(target=many) for _ in range(3)]
+[t.start() for t in ts]; [t.join() for t in ts]
+assert seen == {before} and os.fstat(1)[:3] == before
+os._exit(0)"""
+    p = reader_gone(script(tmp_path, "print('hi')", tail))
+    assert (p.returncode, p.stderr) == (0, "")
+
+
+@pytest.mark.parametrize("args", [(), ("-h",)])
+def test_quiet_when_stdout_is_a_copy_of_the_descriptor(tmp_path, args):
+    tail = "sys.stdout = os.fdopen(os.dup(1), 'w')\nApp()"
+    assert reader_gone(script(tmp_path, "print('hi')", tail), *args).stderr == ""
+
+
+@pytest.mark.skipif(sys.version_info < (3, 11), reason="needs exception groups")
+def test_quiet_for_a_print_in_a_task_group(tmp_path):
+    body = """import asyncio
+async def show(): print('hi', flush=True)
+async def main():
+    async with asyncio.TaskGroup() as g: g.create_task(show())
+asyncio.run(main())"""
+    assert reader_gone(script(tmp_path, body)).stderr == ""
