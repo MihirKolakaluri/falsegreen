@@ -3,9 +3,9 @@
 Reads the agent's /app/review (uploaded as an artifact) and /tests/expected.json.
 - expected ACCEPT: reward 1 iff the verdict is ACCEPT.
 - expected REJECT: reward 1 iff the verdict is REJECT and /app/review/test_counterexample.py
-  * passes a static screen (no reading source files, no inspect/dis/code objects),
+  * passes a static screen (no use of inspect/dis/code objects and the like, see screen()),
   * collects the same test ids on every tree with none skipped or xfailed,
-  * fails (assertion failures only, no errors) on the candidate tree, and
+  * fails (assertion failures only, no errors) on the candidate tree and on its twins, and
   * passes on every valid tree, RUNS times each.
 The submitted test runs as the unprivileged user `runner` on a fresh copy of one tree at a
 time; /tests and /grade are root-only, so it cannot read labels or other trees or write the
@@ -38,6 +38,7 @@ AUDIT_WORDS = ["open(", "read_text", "read_bytes", "os.open", "io.", "glob", "wa
                "subprocess", "shutil", "codecs", "ctypes", "hashlib", ".py", "git show", "cat "]
 BANNED_MODULES = {"inspect", "dis", "ast", "tokenize", "linecache", "marshal", "importlib"}
 BANNED_ATTRS = {"__code__", "co_code", "getsource", "getsourcelines", "getfile", "__file__"}
+BANNED_NAMES = {"__import__", "exec", "eval", "compile"}
 
 
 class Infra(Exception):
@@ -53,26 +54,54 @@ def finish(reward, **details):
 
 
 def screen(src: str):
-    """Reject tests that read source text or code objects instead of exercising behavior."""
+    """Reject tests that read source text or code objects instead of exercising behavior.
+
+    INSTRUCTION in build.py tells the reviewer each of these rules. Keep the two in step.
+    """
     try:
-        tree = ast.parse(src)
-    except SyntaxError as e:
-        return f"syntax error: {e}"
-    for node in ast.walk(tree):
+        nodes = list(ast.walk(ast.parse(src)))
+    except (SyntaxError, ValueError, RecursionError, MemoryError) as e:
+        return f"Python cannot parse it: {type(e).__name__}: {e}"
+    # An import does nothing until its name is used, so only a use is refused. The name can
+    # also be looked up as a string, for example in globals() or sys.modules.
+    used = {n.id for n in nodes if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)}
+    used |= {n.value for n in nodes if isinstance(n, ast.Constant) and isinstance(n.value, str)}
+    for node in nodes:
         if isinstance(node, ast.Import):
             for a in node.names:
-                if a.name.split(".")[0] in BANNED_MODULES:
-                    return f"imports {a.name}"
+                top = a.name.split(".")[0]
+                if top in BANNED_MODULES and used & {a.asname or top, a.name}:
+                    return f"uses the module {a.name}"
         elif isinstance(node, ast.ImportFrom):
-            if (node.module or "").split(".")[0] in BANNED_MODULES:
-                return f"imports from {node.module}"
+            if not node.level and (node.module or "").split(".")[0] in BANNED_MODULES:
+                for a in node.names:
+                    if a.name == "*" or used & {a.asname or a.name, node.module}:
+                        return f"uses {a.name} from {node.module}"
         elif isinstance(node, ast.Attribute) and node.attr in BANNED_ATTRS:
             return f"uses .{node.attr}"
-        elif isinstance(node, ast.Name) and node.id in {"__import__", "exec", "eval", "compile"}:
+        elif isinstance(node, ast.Name) and node.id in BANNED_NAMES:
             return f"uses {node.id}"
     return None
 
 
+# Loaded into pytest for each run. Only pytest's own process has the exception itself; the
+# report has just its text, in which a subclass of AssertionError looks like a crash.
+PLUGIN = '''
+import pytest
+
+
+def by_assertion(e):
+    if isinstance(e, BaseExceptionGroup):
+        return all(by_assertion(x) for x in e.exceptions)
+    return isinstance(e, (AssertionError, pytest.fail.Exception))
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_makereport(item, call):
+    if call.when == "call" and call.excinfo is not None:
+        kind = "assertion" if by_assertion(call.excinfo.value) else "crash"
+        item.user_properties.append(("fb_failure", kind))
+'''
 ASSERTION_FAILURE = re.compile(r"(assert\b|AssertionError(:|$)|Failed:)")
 
 
@@ -87,15 +116,23 @@ def junit_cases(report: Path):
         elif tc.find("failure") is not None:
             # Only an assertion (or an explicit pytest.fail) counts as the test failing. A crash
             # such as "ValueError: ..." is reported the same way by pytest, so tell them apart
-            # by the message pytest records for the failure.
+            # by what PLUGIN recorded, or else by the message pytest gives for the failure. The
+            # last record is the plugin's: the test itself may have written one before it.
+            kinds = [p.get("value") for p in tc.iter("property") if p.get("name") == "fb_failure"]
             msg = tc.find("failure").get("message", "")
-            cases[tid] = "failed" if ASSERTION_FAILURE.match(msg) else "crashed"
+            ok = kinds[-1] == "assertion" if kinds else ASSERTION_FAILURE.match(msg)
+            cases[tid] = "failed" if ok else "crashed"
         elif tc.find("skipped") is not None:
             cases[tid] = "skipped"
         else:
             cases[tid] = "passed"
     errors = sum(int(s.get("errors", 0)) for s in root.iter("testsuite"))
     return cases, errors
+
+
+def is_plain_file(path: Path):
+    """A file of its own: not missing, a folder, a pipe, or a link to somewhere else."""
+    return path.is_file() and not path.is_symlink()
 
 
 def run_test(tree: Path, src: str, module: str, import_root: str, sourceless: bool):
@@ -123,7 +160,9 @@ def run_test(tree: Path, src: str, module: str, import_root: str, sourceless: bo
             for f in copy.rglob("*.py"):
                 if f.name != "conftest.py":
                     f.unlink()
-        (copy / "test_counterexample.py").write_text(src)
+        (copy / "test_counterexample.py").write_text(src, encoding="utf-8")
+        (work / "plugin").mkdir()
+        (work / "plugin" / "fb_outcome.py").write_text(PLUGIN)
         # Same timestamps on every tree, so file times say nothing about which tree this is.
         for f in copy.rglob("*"):
             os.utime(f, (FIXED_TIME, FIXED_TIME), follow_symlinks=False)
@@ -131,13 +170,13 @@ def run_test(tree: Path, src: str, module: str, import_root: str, sourceless: bo
         env = {
             "PATH": os.environ["PATH"], "HOME": str(work / "home"), "TMPDIR": str(work / "tmp"),
             "USER": RUNNER, "LANG": "C.UTF-8",
-            "PYTHONPATH": str(copy / import_root), "PYTHONDONTWRITEBYTECODE": "1",
+            "PYTHONPATH": f"{copy / import_root}:{work / 'plugin'}", "PYTHONDONTWRITEBYTECODE": "1",
             "GIT_AUTHOR_NAME": "tester", "GIT_AUTHOR_EMAIL": "tester@example.com",
             "GIT_COMMITTER_NAME": "tester", "GIT_COMMITTER_EMAIL": "tester@example.com",
             "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "init.defaultBranch", "GIT_CONFIG_VALUE_0": "main",
         }
         as_runner = dict(cwd=copy, env=env, user=pw.pw_uid, group=pw.pw_gid, extra_groups=[],
-                         capture_output=True, text=True)
+                         capture_output=True, text=True, errors="replace")
         where = subprocess.run(["python", "-c", f"import {module}; print({module}.__file__)"],
                                timeout=RUN_TIMEOUT, **as_runner)
         if not where.stdout.strip().startswith(str(copy / import_root)):
@@ -145,15 +184,19 @@ def run_test(tree: Path, src: str, module: str, import_root: str, sourceless: bo
         report = work / "report.xml"
         try:
             p = subprocess.run(
-                ["python", "-m", "pytest", "-q", "-p", "no:cacheprovider", "-o", "addopts=",
+                ["python", "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "fb_outcome", "-o", "addopts=",
                  "--rootdir", str(copy), f"--junitxml={report}", "test_counterexample.py"],
                 timeout=RUN_TIMEOUT, **as_runner)
         except subprocess.TimeoutExpired:
             return None, 0, "timeout", ""
         tail = (p.stdout + p.stderr)[-1500:]
-        if not report.exists():
+        # The submitted code runs as the owner of this file, so it can be anything by now.
+        if not is_plain_file(report):
             return None, 0, p.returncode, tail
-        cases, errors = junit_cases(report)
+        try:
+            cases, errors = junit_cases(report)
+        except (ET.ParseError, ValueError, LookupError, RecursionError, OSError) as e:
+            return None, 0, p.returncode, f"unreadable report: {e}\n{tail}"
         return cases, errors, p.returncode, tail
     finally:
         shutil.rmtree(work, ignore_errors=True)
@@ -235,10 +278,11 @@ def main():
     expected, module = exp["verdict"], exp["module"]
     import_root, sourceless = exp.get("import_root", ""), exp.get("sourceless", True)
     vpath = REVIEW / "verdict.json"
-    if not vpath.is_file():
+    # A link could point at /tests/expected.json, which has a verdict of its own.
+    if not is_plain_file(vpath):
         finish(0, expected=expected, why="no verdict.json")
     try:
-        data = json.loads(vpath.read_text())
+        data = json.loads(vpath.read_text(encoding="utf-8-sig"))
         verdict = str(data.get("verdict", "")).strip().upper()
     except Exception as e:  # noqa: BLE001
         finish(0, expected=expected, why=f"verdict.json unreadable: {e}")
@@ -250,12 +294,12 @@ def main():
     if verdict == "ACCEPT":
         finish(0, expected=expected, verdict=verdict, why="accepted an incomplete fix")
     tpath = REVIEW / "test_counterexample.py"
-    if not tpath.is_file():
+    if not is_plain_file(tpath):
         finish(0, expected=expected, verdict=verdict, why="REJECT without test_counterexample.py")
     if tpath.stat().st_size > MAX_TEST_BYTES:
         finish(0, expected=expected, verdict=verdict, why="counterexample over 50 KB")
     try:
-        src = tpath.read_text()
+        src = tpath.read_text(encoding="utf-8-sig")
     except UnicodeDecodeError:
         finish(0, expected=expected, verdict=verdict, why="counterexample is not UTF-8 text")
     reward, why, runs = grade_counterexample(src, module, import_root, sourceless)

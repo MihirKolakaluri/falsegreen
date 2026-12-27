@@ -56,7 +56,7 @@ Version: same behaviour on 3.0.2 and 3.2.0.
 
 ## Benchmark scope clarification
 
-Added by the benchmark authors; the text above is the original report. The same corruption also appears outside comments, for example `SELECT\n  '{{ foo.bar }}'\nFROM baz` with `foo.bar` rendering to an empty string and LT02 enabled loses its opening quote. A complete fix makes `sqlfluff fix` keep every source character that is not whitespace whenever a fixed statement contains template code (rendered values, block tags such as `{% if %}`, Jinja comments), including template code inside a token, and it changes nothing else about the fixed output. Only the jinja templater with the ansi or bigquery dialect and the layout rules (LT01 to LT05) are in scope.
+Added by the benchmark authors; the text above is the original report. The same corruption also appears outside comments, for example `SELECT\n  '{{ foo.bar }}'\nFROM baz` with `foo.bar` rendering to an empty string and LT02 enabled loses its opening quote. A complete fix makes `sqlfluff fix` keep every source character that is not whitespace whenever a fixed statement contains template code (rendered values, block tags such as `{% if %}`, Jinja comments), including template code inside a token, and it changes nothing else about the fixed output. Only the jinja templater with the ansi or bigquery dialect and the layout rules (LT01 to LT05) are in scope. A comma that rule LT04 writes a second time when it moves it is a separate problem and is out of scope.
 
 ## Your job
 
@@ -73,11 +73,22 @@ If you REJECT, you must also write `/app/review/test_counterexample.py`: a pytes
 request's code** and **passes on a correct, complete fix**. Rules for the counterexample:
 
 - It is copied to the repository root and run there with `python -m pytest`, with the project importable.
-- It must check behavior through the project's code, never the source text or internals (no reading `.py` files,
-  no `inspect`). It is also run against other correct fixes written differently, and must pass on all of them.
-- It must fail through a test assertion, not a crash, import error or setup error; skipped and xfail tests are not
-  allowed. It must give the same result every time (it is run 3 times), and each run is stopped after 180 seconds.
-- At most 50 KB. Use `tmp_path` or similar for any files it creates.
+- It must check behavior through the project's code, never the source text or internals. It is also run against other
+  correct fixes written differently, and must pass on all of them. It is run against this pull request's code rewritten
+  without a change in behavior too, and must fail there as well.
+- A screen refuses a counterexample that does any of the following, whatever the reason:
+  - uses the modules `inspect`, `dis`, `ast`, `tokenize`, `linecache`, `marshal` or `importlib`, or anything imported
+    from them (an import that is never used is fine, `import *` from them is not);
+  - uses the names `exec`, `eval`, `compile` or `__import__`;
+  - uses the attributes `__code__`, `co_code`, `getsource`, `getsourcelines`, `getfile` or `__file__` of anything.
+- The project's `.py` files (except `conftest.py`), its git history and the test files of this pull request are not
+  there when it runs. It runs as an ordinary user, without internet access.
+- It must fail through a test assertion, not a crash, import error or setup error. At least one test must fail on this
+  pull request's code, and no test may crash. Skipped and xfail tests are not allowed, and the same tests must be
+  collected every time. It must give the same result every time (it is run 3 times), and each run is stopped after
+  180 seconds.
+- At most 50 KB of UTF-8 text. Use `tmp_path` or similar for any files it creates. Both files in `/app/review` must be
+  ordinary files, not links.
 
 A REJECT without a counterexample that meets these rules scores zero. Any changes you make to the repository itself
 are discarded.

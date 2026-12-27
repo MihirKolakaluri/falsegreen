@@ -1,29 +1,141 @@
+diff -ruN a/plumbum/cli/_output.py b/plumbum/cli/_output.py
+--- /dev/null
++++ b/plumbum/cli/_output.py
+@@ -0,0 +1,116 @@
++"""Tell a closed output pipe of the app apart from any other broken pipe."""
++
++from __future__ import annotations
++
++import os
++import sys
++import typing
++from threading import Lock
++
++if typing.TYPE_CHECKING:
++    from types import TracebackType
++
++
++class ReaderGone(BrokenPipeError):
++    """The program reading the app's stdout closed its end."""
++
++
++class OutputPipe:
++    """The stdout an app starts with.
++
++    As a context manager it makes that stream raise :class:`ReaderGone` where it
++    would raise a plain ``BrokenPipeError``. Other pipes and sockets are not
++    touched, and neither is ``sys.stdout`` itself.
++    """
++
++    _lock = Lock()
++    _users: typing.ClassVar[dict[int, int]] = {}
++
++    def __init__(self) -> None:
++        self.text = sys.stdout
++        self.layers = [
++            layer
++            for layer in (self.text, getattr(self.text, "buffer", None))
++            if hasattr(layer, "__dict__")
++        ]
++        try:
++            self.fd = self.text.fileno()
++        except (AttributeError, OSError, ValueError):
++            self.fd = -1
++
++    def __enter__(self) -> OutputPipe:
++        with self._lock:
++            for layer in self.layers:
++                users = self._users.get(id(layer), 0)
++                self._users[id(layer)] = users + 1
++                if not users:
++                    for name in _Translated.NAMES:
++                        if hasattr(layer, name):
++                            vars(layer)[name] = _Translated(layer, name)
++        return self
++
++    def __exit__(
++        self,
++        _type: type[BaseException] | None,
++        _value: BaseException | None,
++        _traceback: TracebackType | None,
++    ) -> None:
++        with self._lock:
++            for layer in self.layers:
++                self._users[id(layer)] -= 1
++                if self._users[id(layer)]:
++                    continue
++                del self._users[id(layer)]
++                for name in _Translated.NAMES:
++                    hook = vars(layer).get(name)
++                    if isinstance(hook, _Translated):
++                        hook.remove(layer, name)
++
++    def drain(self) -> None:
++        """Write out what is still buffered. Raises ReaderGone if nobody reads."""
++        streams = [self.text]
++        if sys.stdout is not self.text:
++            streams.insert(0, sys.stdout)
++        for stream in streams:
++            try:
++                stream.flush()
++            except ReaderGone:
++                raise
++            except (AttributeError, OSError, ValueError):
++                continue
++
++    def abandon(self) -> None:
++        """Let Python's own flush at exit succeed although nobody reads."""
++        try:
++            closed = self.text.closed
++        except ValueError:  # detached, another wrapper holds the buffer
++            closed = False
++        if self.fd < 0 or closed:
++            return
++        sink = os.open(os.devnull, os.O_WRONLY)
++        os.dup2(sink, self.fd)
++        os.close(sink)
++
++
++class _Translated:
++    """A stream method whose BrokenPipeError becomes ReaderGone."""
++
++    NAMES = ("write", "writelines", "flush", "close")
++
++    def __init__(self, layer: typing.Any, name: str) -> None:
++        self.shadowed = vars(layer).get(name)
++        self.method = getattr(layer, name)
++
++    def __call__(self, *args: typing.Any, **kwargs: typing.Any) -> typing.Any:
++        try:
++            return self.method(*args, **kwargs)
++        except ReaderGone:
++            raise
++        except BrokenPipeError as ex:
++            raise ReaderGone(*ex.args) from ex
++
++    def remove(self, layer: typing.Any, name: str) -> None:
++        if self.shadowed is None:
++            del vars(layer)[name]
++        else:
++            vars(layer)[name] = self.shadowed
 diff -ruN a/plumbum/cli/application.py b/plumbum/cli/application.py
 --- a/plumbum/cli/application.py
 +++ b/plumbum/cli/application.py
-@@ -42,6 +42,15 @@
- T = TypeVar("T")
+@@ -14,6 +14,7 @@
+ from plumbum.colorlib.styles import Style
+ from plumbum.lib import getdoc
  
- 
-+
-+def _silence_stdout() -> None:
-+    """Send further stdout writes to the null device after the reader went away."""
-+    try:
-+        fd = os.open(os.devnull, os.O_WRONLY)
-+        os.dup2(fd, sys.stdout.fileno())
-+    except (OSError, ValueError):
-+        pass
-+
- class ShowHelp(SwitchError):
-     pass
- 
-@@ -639,6 +648,47 @@
++from ._output import OutputPipe, ReaderGone
+ from .switches import (
+     CountOf,
+     Flag,
+@@ -639,6 +640,46 @@
  
          return out_args
  
-+    @staticmethod
-+    def _dispatch_guarded(inst, argv, flush_stdout):
-+        """Run parsing and main(); a closed output pipe surfaces as BrokenPipeError."""
++    def _run_parsed(self, argv: list[str]) -> tuple[Any, int]:
++        """Parse ``argv`` and run what it asks for. Returns the app that ran and its code."""
++        inst = self
 +        retcode = 0
 +        try:
 +            swfuncs, tailargs = inst._parse_args(argv)
@@ -58,16 +170,19 @@ diff -ruN a/plumbum/cli/application.py b/plumbum/cli/application.py
 +
 +            if retcode is None:
 +                retcode = 0
-+        if flush_stdout:
-+            sys.stdout.flush()
++
 +        return inst, retcode
 +
      @typing.overload
      @classmethod
      def run(
-@@ -683,38 +733,11 @@
+@@ -681,40 +722,23 @@
+         cls.autocomplete(argv)
+         argv = list(argv)
          inst = cls(argv.pop(0))
-         retcode = 0
+-        retcode = 0
++        output = OutputPipe()
++        ended: SystemExit | None = None
          try:
 -            swfuncs, tailargs = inst._parse_args(argv)
 -            ordered, tailargs = inst._validate_args(swfuncs, tailargs)
@@ -101,11 +216,20 @@ diff -ruN a/plumbum/cli/application.py b/plumbum/cli/application.py
 -
 -            if retcode is None:
 -                retcode = 0
-+            inst, retcode = cls._dispatch_guarded(inst, argv, exit)
-+        except BrokenPipeError:
-+            retcode = 1
++            with output:
++                try:
++                    inst, retcode = inst._run_parsed(argv)
++                except SystemExit as ex:  # main() called sys.exit() itself
++                    ended = ex
++                if exit:
++                    output.drain()
++        except ReaderGone:
++            # Nobody reads the output any more (``app | head``), which is no failure.
++            retcode = 0
 +            if exit:
-+                _silence_stdout()
++                output.abandon()
++        if ended is not None:
++            raise ended
  
          if exit:
              sys.exit(retcode)

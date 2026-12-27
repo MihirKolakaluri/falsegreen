@@ -1,8 +1,7 @@
-diff --git a/py/src/braintrust/logger.py b/py/src/braintrust/logger.py
-index 49b154c..6c9121f 100644
+diff -ruN a/py/src/braintrust/logger.py b/py/src/braintrust/logger.py
 --- a/py/src/braintrust/logger.py
 +++ b/py/src/braintrust/logger.py
-@@ -836,16 +836,20 @@ class BraintrustState:
+@@ -836,16 +836,24 @@
                  # We have already logged in. If any provided login inputs disagree
                  # with our existing settings, raise an Exception warning the user to
                  # try again with `force_login=True`.
@@ -25,27 +24,14 @@ index 49b154c..6c9121f 100644
 +                for name, requested, active, printable in login_inputs:
 +                    if requested is None or active is None or requested == active:
 +                        continue
-+                    detail = f" ({requested}) than original ({active})" if printable else " than original"
++                    if not printable:
++                        requested = active = "<redacted>"
++                    # Someone may have put a key in one of the other values too.
++                    for key in filter(None, (api_key, sanitized_api_key, self.login_token)):
++                        requested, active = requested.replace(key, "<redacted>"), active.replace(key, "<redacted>")
 +                    raise Exception(
-+                        f"Re-logging in with different {name}{detail}. To force re-login, pass `force_login=True`"
++                        f"Re-logging in with different {name} ({requested}) than original ({active}). To force re-login, pass `force_login=True`"
 +                    )
                  return
  
          # Resolve credentials outside the lock; dotenv discovery can perform I/O.
-diff --git a/py/src/braintrust/test_logger_caching.py b/py/src/braintrust/test_logger_caching.py
-index 67581a5..9acbcd8 100644
---- a/py/src/braintrust/test_logger_caching.py
-+++ b/py/src/braintrust/test_logger_caching.py
-@@ -283,8 +283,11 @@ def test_queued_login_requires_force_to_switch_credentials(
-             if force_login or not conflicts:
-                 second.result(5)
-             else:
--                with pytest.raises(Exception, match="force_login=True"):
-+                with pytest.raises(Exception, match="force_login=True") as exc_info:
-                     second.result(5)
-+                if changed_param == "api_key":
-+                    assert first_options["api_key"] not in str(exc_info.value)
-+                    assert changed_value not in str(exc_info.value)
-         assert request.call_count == (2 if force_login else 1)
-     expected = second_state if force_login else first_state
-     assert (state.app_url, state.login_token, state.org_name) == (

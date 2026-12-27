@@ -1,30 +1,17 @@
 diff -ruN a/calkit/git.py b/calkit/git.py
 --- a/calkit/git.py
 +++ b/calkit/git.py
-@@ -132,6 +132,34 @@
+@@ -132,6 +132,21 @@
          return True
  
  
-+def _folder_is_excluded(repo, path: str) -> bool:
-+    """Ask Git whether new files under a repo-relative folder are ignored.
++def _rules_hide(repo, path: str) -> bool:
++    """Whether the ignore rules, on their own, hide a repo-relative file or folder.
 +
-+    Plain check-ignore reports a folder as not ignored when it holds a
-+    tracked file (a results/.gitkeep, say), yet Git still skips the folder
-+    for new files. --no-index answers from the ignore rules alone.
-+    """
-+    try:
-+        repo.git.check_ignore("--no-index", "-q", "--", f"./{path}")
-+    except git.exc.GitCommandError:
-+        return False
-+    return True
-+
-+
-+def _is_ignored(repo, path: str) -> bool:
-+    """Ask Git whether a repo-relative path is ignored.
-+
-+    The "./" prefix keeps a name such as "-results" from being read as an
-+    option. --no-index answers from the ignore rules alone, so a name like
-+    "end[1].json" is never matched against tracked files as a pattern.
++    --no-index leaves tracked files out of it. Plain check-ignore calls a
++    folder "not ignored" once it holds a tracked file, and matches a name like
++    "end[1].json" against tracked files as a pattern. The "./" keeps a name
++    such as "-results" from being read as an option.
 +    """
 +    try:
 +        repo.git.check_ignore("--no-index", "-q", "--", f"./{path}")
@@ -36,12 +23,12 @@ diff -ruN a/calkit/git.py b/calkit/git.py
  def ensure_path_is_not_ignored(
      repo: git.Repo, path: str | PathLike
  ) -> None | bool:
-@@ -139,21 +167,62 @@
+@@ -139,21 +154,77 @@
      # Resolve whether the unignore rule belongs to this repo or a submodule.
      target_repo, target_path = _resolve_repo_and_ignore_path(repo, path)
      # No-op if Git does not ignore this path.
 -    if not target_repo.ignored(target_path):
-+    if not _is_ignored(target_repo, target_path):
++    if not _rules_hide(target_repo, target_path):
          return
 -    gitignore_path = os.path.join(target_repo.working_dir, ".gitignore")
 -    if not os.path.isfile(gitignore_path):
@@ -58,6 +45,9 @@ diff -ruN a/calkit/git.py b/calkit/git.py
 -        lines.append(no_ignore_line)
 -    with open(gitignore_path, "w") as f:
 -        f.write(os.linesep.join(lines))
++    # Git sees every change to a tracked file, so there is nothing to open.
++    if target_repo.git.ls_files("--", f":(top,literal){target_path}"):
++        return
 +    gitignore = Path(target_repo.working_dir) / ".gitignore"
 +
 +    def literal(text: str) -> str:
@@ -71,7 +61,8 @@ diff -ruN a/calkit/git.py b/calkit/git.py
 +    if gitignore.is_file():
 +        # Newlines only, like Git (splitlines() also breaks on U+2028 etc.).
 +        with gitignore.open(newline="", encoding="utf-8", errors="surrogateescape") as f:
-+            rules = f.read().split("\n")
++            # Git drops the CR of a CRLF line end, so writing plain ones is the same.
++            rules = f.read().replace("\r\n", "\n").split("\n")
 +        if rules[-1:] == [""]:
 +            rules.pop()
 +    # Git skips a byte order mark at the start of the file; keep it aside.
@@ -87,8 +78,8 @@ diff -ruN a/calkit/git.py b/calkit/git.py
 +            rules = ["" if r == target_path else r for r in rules]
 +        else:
 +            rules = [f"*/**/{target_path}" if r == target_path else r for r in rules]
-+        gitignore.write_text(bom + os.linesep.join(rules) + os.linesep, encoding="utf-8", errors="surrogateescape")
-+        if not _is_ignored(target_repo, target_path):
++        gitignore.write_text(bom + os.linesep.join(rules), encoding="utf-8", errors="surrogateescape")
++        if not _rules_hide(target_repo, target_path):
 +            return True
 +    folders = list(Path(target_path).parents)[-2::-1]  # top folder first
 +    # Git answers "is this folder excluded?" reliably only for folders on
@@ -97,7 +88,7 @@ diff -ruN a/calkit/git.py b/calkit/git.py
 +    for f in made:
 +        (Path(target_repo.working_dir) / f).mkdir()
 +    try:
-+        excluded = [f for f in folders if _folder_is_excluded(target_repo, f.as_posix())]
++        excluded = [f for f in folders if _rules_hide(target_repo, f.as_posix())]
 +    finally:
 +        for f in reversed(made):
 +            try:
@@ -107,63 +98,22 @@ diff -ruN a/calkit/git.py b/calkit/git.py
 +    # Everything below an excluded folder is hidden, so every excluded folder
 +    # on the way down has to be opened and its other contents hidden again.
 +    # Root-anchored rules at the end of the file win over earlier ones.
++    def from_root(name: str) -> str:
++        # A rule with a slash inside is tied to the root already.
++        return name if "/" in name and name[0] not in "!#" else "/" + name
++
 +    for f in excluded:
-+        rules.append(f"!/{literal(f.as_posix())}/")
-+        rules.append(f"/{literal(f.as_posix())}/*")
-+    rules.append(f"!/{literal(target_path)}")
-+    gitignore.write_text(bom + os.linesep.join(rules) + os.linesep, encoding="utf-8", errors="surrogateescape")
++        name = literal(f.as_posix())
++        # Write a rule for just this folder in its long form, to show that it
++        # stays in force for the other folders it covers.
++        long_form = f"/{name}" if "/" in name else f"**/{name}"
++        for end in ("/", ""):
++            if name == f.as_posix() and name[0] not in "!#":
++                rules = [long_form + end if r == name + end else r for r in rules]
++        rules.append(f"!{from_root(name)}")
++        rules.append(from_root(name + "/*"))
++    rules.append(f"!{from_root(literal(target_path))}")
++    gitignore.write_text(bom + os.linesep.join(rules), encoding="utf-8", errors="surrogateescape")
      return True
 +
 +
-diff -ruN a/calkit/tests/test_git.py b/calkit/tests/test_git.py
---- a/calkit/tests/test_git.py
-+++ b/calkit/tests/test_git.py
-@@ -1,5 +1,6 @@
- """Tests for ``calkit.git``."""
- 
-+import os
- from pathlib import Path
- 
- import git
-@@ -97,3 +98,41 @@
-         gi_sub = f.read().splitlines()
-     assert "test.txt" not in gi_sub
-     assert "!test.txt" not in gi_sub
-+
-+
-+def test_ensure_path_is_not_ignored_nested(tmp_dir):
-+    """A file below an ignored folder becomes visible, and nothing else does.
-+
-+    When a parent folder is excluded (e.g. ``results/``), Git does not look
-+    inside it, so a plain negation like ``!results/StageName/end.json`` has no
-+    effect on its own.
-+    """
-+    repo = git.Repo.init()
-+    with open(".gitignore", "w") as f:
-+        f.write("results/\n")
-+    os.makedirs("results/StageName", exist_ok=True)
-+    for name in ["results/StageName/end.json", "results/StageName/other.json",
-+                 "results/other.txt"]:
-+        with open(name, "w") as f:
-+            f.write("{}")
-+    os.makedirs("sub/results", exist_ok=True)
-+    with open("sub/results/x.txt", "w") as f:
-+        f.write("x")
-+    assert repo.ignored("results/StageName/end.json")
-+    result = calkit.git.ensure_path_is_not_ignored(
-+        repo, path="results/StageName/end.json"
-+    )
-+    assert result is True
-+    assert not repo.ignored("results/StageName/end.json")
-+    # Everything else keeps its status
-+    assert repo.ignored("results/other.txt")
-+    assert repo.ignored("results/StageName/other.json")
-+    assert repo.ignored("sub/results/x.txt")
-+    # Calling again is a no-op (path is no longer ignored)
-+    with open(".gitignore") as f:
-+        before = f.read()
-+    assert calkit.git.ensure_path_is_not_ignored(
-+        repo, path="results/StageName/end.json"
-+    ) is None
-+    with open(".gitignore") as f:
-+        assert f.read() == before
