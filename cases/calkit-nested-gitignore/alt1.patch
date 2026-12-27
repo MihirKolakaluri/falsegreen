@@ -74,8 +74,7 @@ diff -ruN a/calkit/git.py b/calkit/git.py
 +        # Only a rule that can match nothing else is removed. A bare file name
 +        # also matches in every subfolder, so keep it for the subfolders.
 +        if "/" in target_path.rstrip("/"):
-+            # Blank, don't delete: keeps every later rule where it was.
-+            rules = ["" if r == target_path else r for r in rules]
++            rules = [r for r in rules if r != target_path]
 +        else:
 +            rules = [f"*/**/{target_path}" if r == target_path else r for r in rules]
 +        gitignore.write_text(bom + os.linesep.join(rules), encoding="utf-8", errors="surrogateescape")
@@ -111,7 +110,8 @@ diff -ruN a/calkit/git.py b/calkit/git.py
 +            if name == f.as_posix() and name[0] not in "!#":
 +                rules = [long_form + end if r == name + end else r for r in rules]
 +        rules.append(f"!{from_root(name)}")
-+        rules.append(from_root(name + "/*"))
++        # "?*" is every name, the same as "*".
++        rules.append(from_root(name + "/?*"))
 +    rules.append(f"!{from_root(literal(target_path))}")
 +    gitignore.write_text(bom + os.linesep.join(rules), encoding="utf-8", errors="surrogateescape")
      return True

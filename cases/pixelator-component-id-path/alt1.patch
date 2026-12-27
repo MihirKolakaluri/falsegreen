@@ -29,7 +29,7 @@ diff -ruN a/src/pixelator/pna/layout/__init__.py b/src/pixelator/pna/layout/__in
 +                "inside the layout work folder."
 +            )
 +        candidate = work_folder / f"{component_id}_layout.parquet"
-+        if candidate.parent != work_folder:
++        if candidate.resolve().parent != work_folder:
 +            raise ValueError(
 +                f"Invalid component id {component_id!r}: component ids must stay "
 +                "inside the layout work folder."
