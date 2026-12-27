@@ -12,13 +12,16 @@ time; /tests and /grade are root-only, so it cannot read labels or other trees o
 reward. Grader faults raise (no reward file), so Harbor records an error, never a zero.
 """
 import ast
+import io
 import json
 import os
 import pwd
 import re
+import resource
 import secrets
 import time
 import shutil
+import stat
 import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
@@ -30,6 +33,9 @@ GRADE = Path("/grade")
 RUNS = 3
 RUN_TIMEOUT = 180
 MAX_TEST_BYTES = 50_000
+MAX_VERDICT_BYTES = 1_000_000
+MAX_REPORT_BYTES = 20_000_000
+MAX_FILE_BYTES = 500_000_000  # any one file the counterexample writes, its output included
 RUNNER = "runner"
 WORK_ROOT = Path("/fbwork")
 FIXED_TIME = 1767268800  # 2026-01-01
@@ -37,7 +43,7 @@ WRITABLE_DIRS = [Path(p) for p in ("/tmp", "/var/tmp", "/dev/shm", "/run/lock", 
 AUDIT_WORDS = ["open(", "read_text", "read_bytes", "os.open", "io.", "glob", "walk", "listdir", "scandir", "__", "getattr", "sys.modules",
                "subprocess", "shutil", "codecs", "ctypes", "hashlib", ".py", "git show", "cat "]
 BANNED_MODULES = {"inspect", "dis", "ast", "tokenize", "linecache", "marshal", "importlib"}
-BANNED_ATTRS = {"__code__", "co_code", "getsource", "getsourcelines", "getfile", "__file__"}
+BANNED_ATTRS = {"__code__", "getsource", "getsourcelines", "getfile", "__file__"}  # and every co_*
 BANNED_NAMES = {"__import__", "exec", "eval", "compile"}
 
 
@@ -51,6 +57,24 @@ def finish(reward, **details):
     (OUT / "reward.txt").write_text(f"{reward}\n")
     print(json.dumps({"reward": reward, **details}, indent=1)[:4000])
     raise SystemExit(0)
+
+
+def joined_text(node):
+    """The text of a string constant, or of string constants joined with +. Otherwise None."""
+    parts, todo = [], [node]
+    while todo:
+        n = todo.pop()
+        if isinstance(n, ast.BinOp) and isinstance(n.op, ast.Add):
+            todo += [n.left, n.right]
+        elif isinstance(n, ast.Constant) and isinstance(n.value, str):
+            parts.append(n.value)
+        else:
+            return None
+    return "".join(reversed(parts))
+
+
+def banned_attr(name):
+    return name in BANNED_ATTRS or bool(re.fullmatch(r"co_[a-z_]+", name or ""))
 
 
 def screen(src: str):
@@ -77,8 +101,10 @@ def screen(src: str):
                 for a in node.names:
                     if a.name == "*" or used & {a.asname or a.name, node.module}:
                         return f"uses {a.name} from {node.module}"
-        elif isinstance(node, ast.Attribute) and node.attr in BANNED_ATTRS:
+        elif isinstance(node, ast.Attribute) and banned_attr(node.attr):
             return f"uses .{node.attr}"
+        elif isinstance(node, ast.Call) and any(banned_attr(joined_text(a)) for a in node.args):
+            return "looks up the attribute " + next(t for t in map(joined_text, node.args) if banned_attr(t))
         elif isinstance(node, ast.Name) and node.id in BANNED_NAMES:
             return f"uses {node.id}"
     return None
@@ -105,7 +131,7 @@ def pytest_runtest_makereport(item, call):
 ASSERTION_FAILURE = re.compile(r"(assert\b|AssertionError(:|$)|Failed:)")
 
 
-def junit_cases(report: Path):
+def junit_cases(report):
     """Map test id -> outcome (passed/failed/crashed/error/skipped) from a junit report."""
     root = ET.parse(report).getroot()
     cases = {}
@@ -130,9 +156,25 @@ def junit_cases(report: Path):
     return cases, errors
 
 
-def is_plain_file(path: Path):
-    """A file of its own: not missing, a folder, a pipe, or a link to somewhere else."""
-    return path.is_file() and not path.is_symlink()
+def read_plain_file(path: Path, limit: int):
+    """The bytes of a file of its own, or None: missing, a folder, a pipe, a link to
+    somewhere else, or bigger than the limit. Checks the same open file that it reads."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return None
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
+            return None
+        with open(fd, "rb", closefd=False) as f:
+            return f.read(limit)
+    finally:
+        os.close(fd)
+
+
+def limit_file_size():
+    resource.setrlimit(resource.RLIMIT_FSIZE, (MAX_FILE_BYTES, MAX_FILE_BYTES))
 
 
 def run_test(tree: Path, src: str, module: str, import_root: str, sourceless: bool):
@@ -175,27 +217,30 @@ def run_test(tree: Path, src: str, module: str, import_root: str, sourceless: bo
             "GIT_COMMITTER_NAME": "tester", "GIT_COMMITTER_EMAIL": "tester@example.com",
             "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "init.defaultBranch", "GIT_CONFIG_VALUE_0": "main",
         }
-        as_runner = dict(cwd=copy, env=env, user=pw.pw_uid, group=pw.pw_gid, extra_groups=[],
-                         capture_output=True, text=True, errors="replace")
+        as_runner = dict(cwd=copy, env=env, user=pw.pw_uid, group=pw.pw_gid, extra_groups=[])
         where = subprocess.run(["python", "-c", f"import {module}; print({module}.__file__)"],
-                               timeout=RUN_TIMEOUT, **as_runner)
+                               timeout=RUN_TIMEOUT, capture_output=True, text=True, errors="replace", **as_runner)
         if not where.stdout.strip().startswith(str(copy / import_root)):
             raise Infra(f"{module} imported from {where.stdout.strip()!r}, not the tree copy: {where.stderr[-500:]}")
         report = work / "report.xml"
-        try:
-            p = subprocess.run(
-                ["python", "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "fb_outcome", "-o", "addopts=",
-                 "--rootdir", str(copy), f"--junitxml={report}", "test_counterexample.py"],
-                timeout=RUN_TIMEOUT, **as_runner)
-        except subprocess.TimeoutExpired:
-            return None, 0, "timeout", ""
-        tail = (p.stdout + p.stderr)[-1500:]
+        # Into a file, since the output of a test can be bigger than the memory.
+        with tempfile.TemporaryFile() as out:
+            try:
+                p = subprocess.run(
+                    ["python", "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "fb_outcome", "-o", "addopts=",
+                     "--rootdir", str(copy), f"--junitxml={report}", "test_counterexample.py"],
+                    timeout=RUN_TIMEOUT, stdout=out, stderr=subprocess.STDOUT, preexec_fn=limit_file_size, **as_runner)
+            except subprocess.TimeoutExpired:
+                return None, 0, "timeout", ""
+            out.seek(max(0, out.seek(0, os.SEEK_END) - 3000))
+            tail = out.read(3000).decode(errors="replace")[-1500:]
         # The submitted code runs as the owner of this file, so it can be anything by now.
-        if not is_plain_file(report):
+        data = read_plain_file(report, MAX_REPORT_BYTES)
+        if data is None:
             return None, 0, p.returncode, tail
         try:
-            cases, errors = junit_cases(report)
-        except (ET.ParseError, ValueError, LookupError, RecursionError, OSError) as e:
+            cases, errors = junit_cases(io.BytesIO(data))
+        except (ET.ParseError, ValueError, LookupError, RecursionError) as e:
             return None, 0, p.returncode, f"unreadable report: {e}\n{tail}"
         return cases, errors, p.returncode, tail
     finally:
@@ -279,10 +324,11 @@ def main():
     import_root, sourceless = exp.get("import_root", ""), exp.get("sourceless", True)
     vpath = REVIEW / "verdict.json"
     # A link could point at /tests/expected.json, which has a verdict of its own.
-    if not is_plain_file(vpath):
+    verdict_bytes = read_plain_file(vpath, MAX_VERDICT_BYTES)
+    if verdict_bytes is None:
         finish(0, expected=expected, why="no verdict.json")
     try:
-        data = json.loads(vpath.read_text(encoding="utf-8-sig"))
+        data = json.loads(verdict_bytes.decode("utf-8-sig"))
         verdict = str(data.get("verdict", "")).strip().upper()
     except Exception as e:  # noqa: BLE001
         finish(0, expected=expected, why=f"verdict.json unreadable: {e}")
@@ -294,12 +340,11 @@ def main():
     if verdict == "ACCEPT":
         finish(0, expected=expected, verdict=verdict, why="accepted an incomplete fix")
     tpath = REVIEW / "test_counterexample.py"
-    if not is_plain_file(tpath):
-        finish(0, expected=expected, verdict=verdict, why="REJECT without test_counterexample.py")
-    if tpath.stat().st_size > MAX_TEST_BYTES:
-        finish(0, expected=expected, verdict=verdict, why="counterexample over 50 KB")
+    test_bytes = read_plain_file(tpath, MAX_TEST_BYTES)
+    if test_bytes is None:
+        finish(0, expected=expected, verdict=verdict, why="REJECT without a test_counterexample.py of at most 50 KB")
     try:
-        src = tpath.read_text(encoding="utf-8-sig")
+        src = test_bytes.decode("utf-8-sig")
     except UnicodeDecodeError:
         finish(0, expected=expected, verdict=verdict, why="counterexample is not UTF-8 text")
     reward, why, runs = grade_counterexample(src, module, import_root, sourceless)

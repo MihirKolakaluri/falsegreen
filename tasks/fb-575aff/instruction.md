@@ -68,7 +68,7 @@ BrokenPipeError: [Errno 32] Broken pipe
 
 ## Benchmark scope clarification
 
-Added by the benchmark authors; the text above is the original report. A complete fix makes a plumbum CLI app end without a traceback when the program reading its output closes the pipe early, for help output and for normal output. `Application.run()` is also used inside long-running programs, such as servers and tools that talk over sockets. The fix must keep the change local to the CLI's own output: it must not change any process-wide behavior of the Python program that calls `run()`. The exit code after a closed pipe is not checked. Windows is out of scope.
+Added by the benchmark authors; the text above is the original report. A complete fix makes a plumbum CLI app end without a traceback when the program reading its output closes the pipe early, for help output and for normal output. `Application.run()` is also used inside long-running programs, such as servers and tools that talk over sockets. The fix must keep the change local to the CLI's own output: it must not change any process-wide behavior of the Python program that calls `run()`. The CLI's own output is what goes through the `sys.stdout` in place when `run()` is called, during `run()` and in the same thread. The exit code after a closed pipe is not checked. Windows is out of scope.
 
 ## Your job
 
@@ -90,9 +90,9 @@ request's code** and **passes on a correct, complete fix**. Rules for the counte
   without a change in behavior too, and must fail there as well.
 - A screen refuses a counterexample that does any of the following, whatever the reason:
   - uses the modules `inspect`, `dis`, `ast`, `tokenize`, `linecache`, `marshal` or `importlib`, or anything imported
-    from them (an import that is never used is fine, `import *` from them is not);
+    from them (an import is fine if its name is not used in the code or as a string, `import *` from them is not);
   - uses the names `exec`, `eval`, `compile` or `__import__`;
-  - uses the attributes `__code__`, `co_code`, `getsource`, `getsourcelines`, `getfile` or `__file__` of anything.
+  - uses, also through `getattr`, the attributes `__code__`, any `co_...` of a code object, `getsource`, `getsourcelines`, `getfile` or `__file__` of anything.
 - The project's `.py` files (except `conftest.py`), its git history and the test files of this pull request are not
   there when it runs. It runs as an ordinary user, without internet access.
 - It must fail through a test assertion, not a crash, import error or setup error. At least one test must fail on this

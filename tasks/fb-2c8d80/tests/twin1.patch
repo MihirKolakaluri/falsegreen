@@ -1,23 +1,19 @@
 diff -ruN a/calkit/git.py b/calkit/git.py
 --- a/calkit/git.py
 +++ b/calkit/git.py
-@@ -132,6 +132,15 @@
+@@ -132,6 +132,11 @@
          return True
  
  
 +def _is_ignored(repo, path: str) -> bool:
-+    """Ask Git whether a repo-relative path is ignored.
-+
-+    The "./" prefix keeps a name such as "-results" from being read as an
-+    option by git check-ignore.
-+    """
++    # The prefix is for names that start with a dash.
 +    return bool(repo.ignored(f"./{path}"))
 +
 +
  def ensure_path_is_not_ignored(
      repo: git.Repo, path: str | PathLike
  ) -> None | bool:
-@@ -139,21 +148,62 @@
+@@ -139,21 +144,62 @@
      # Resolve whether the unignore rule belongs to this repo or a submodule.
      target_repo, target_path = _resolve_repo_and_ignore_path(repo, path)
      # No-op if Git does not ignore this path.

@@ -13,7 +13,7 @@ diff -ruN a/plumbum/cli/application.py b/plumbum/cli/application.py
  import typing
  from collections import defaultdict
  from textwrap import TextWrapper
-@@ -42,6 +44,109 @@
+@@ -42,6 +44,123 @@
  T = TypeVar("T")
  
  
@@ -52,7 +52,7 @@ diff -ruN a/plumbum/cli/application.py b/plumbum/cli/application.py
 +    with _hook_lock:
 +        for stream in (stdout, getattr(stdout, "buffer", None)):
 +            attrs = getattr(stream, "__dict__", None)
-+            if attrs is None:
++            if not isinstance(attrs, dict):
 +                continue
 +            if _STDOUT_HOOKS in attrs:
 +                attrs[_STDOUT_HOOKS]["runs"] += 1
@@ -87,7 +87,7 @@ diff -ruN a/plumbum/cli/application.py b/plumbum/cli/application.py
 +def _flush_stdout(stdout: Any) -> None:
 +    """Flush the app's output. Raises only a BrokenPipeError of ``stdout`` itself."""
 +    # The program may have put another wrapper around the same output.
-+    for stream in {id(s): s for s in (sys.stdout, stdout)}.values():
++    for stream in {id(s): s for s in (getattr(sys, "stdout", None), stdout)}.values():
 +        try:
 +            stream.flush()
 +        except BrokenPipeError as ex:
@@ -98,36 +98,50 @@ diff -ruN a/plumbum/cli/application.py b/plumbum/cli/application.py
 +            pass
 +
 +
-+def _stdout_fd(stdout: Any) -> int | None:
-+    try:
-+        return stdout.fileno()
-+    except (AttributeError, OSError, ValueError):
-+        return None
++def _discard_pending_output(stdout: Any) -> None:
++    """Drop what the gone reader never took, so Python's flush at exit is quiet.
 +
-+
-+def _discard_pending_output(stdout: Any, fd: int | None) -> None:
-+    """Drop what the gone reader never took, so Python's flush at exit is quiet."""
++    Only the process's own standard output is flushed at exit. Its descriptor
++    points to the null device while the buffer is emptied and is then put back,
++    so a caller that goes on after ``run()`` finds it as it was.
++    """
 +    try:
-+        if fd is None or stdout.closed:
-+            return
-+    except ValueError:
-+        pass  # detached: its buffer lives on in another wrapper
-+    with contextlib.suppress(OSError):
-+        devnull = os.open(os.devnull, os.O_WRONLY)
++        fd = sys.__stdout__.fileno()  # type: ignore[union-attr]
++    except Exception:
++        fd = 1  # e.g. detached: its buffer lives on in another wrapper
++    for stream in (getattr(sys, "stdout", None), stdout, sys.__stdout__):
 +        try:
-+            os.dup2(devnull, fd)
-+        finally:
-+            os.close(devnull)
++            if stream is None or stream.fileno() != fd:
++                continue
++        except Exception:
++            continue  # it has no descriptor, so it does not hold bytes for this one
++        try:
++            stream.flush()
++        except BrokenPipeError:
++            pass
++        except Exception:
++            continue
++        else:
++            continue
++        with contextlib.suppress(OSError):
++            before = os.dup(fd)
++            try:
++                with open(os.devnull, "wb") as devnull:
++                    os.dup2(devnull.fileno(), fd)
++                stream.flush()
++            finally:
++                os.dup2(before, fd)
++                os.close(before)
 +
 +
  class ShowHelp(SwitchError):
      pass
  
-@@ -682,40 +787,68 @@
+@@ -682,39 +801,63 @@
          argv = list(argv)
          inst = cls(argv.pop(0))
          retcode = 0
-+        stdout, stdout_fd = sys.stdout, _stdout_fd(sys.stdout)
++        stdout = getattr(sys, "stdout", None)
          try:
 -            swfuncs, tailargs = inst._parse_args(argv)
 -            ordered, tailargs = inst._validate_args(swfuncs, tailargs)
@@ -188,16 +202,15 @@ diff -ruN a/plumbum/cli/application.py b/plumbum/cli/application.py
 +                        subapp.parent = inst
 +                        inst_app, retcode = subapp.run(argv, exit=False)
 +                        inst = inst_app  # type: ignore[assignment]
- 
++
 +                    if cleanup:
 +                        cleanup()
 +
 +                    if retcode is None:
 +                        retcode = 0
 +
-+                if exit:
-+                    # Surface a closed pipe now, while it can still be handled.
-+                    _flush_stdout(stdout)
++                # Surface a closed pipe now, while it can still be handled.
++                _flush_stdout(stdout)
 +        except BrokenPipeError as ex:
 +            # Only the app's own output counts. A socket or pipe that the program
 +            # opened itself is the caller's business, so that error goes on.
@@ -207,19 +220,15 @@ diff -ruN a/plumbum/cli/application.py b/plumbum/cli/application.py
 +            # Never change the SIGPIPE disposition instead: that would make a
 +            # socket send() to a closed peer kill the whole process.
 +            retcode = 1
-+            if exit:
-+                _discard_pending_output(stdout, stdout_fd)
++            _discard_pending_output(stdout)
 +        except SystemExit:
 +            # main() called sys.exit() itself: keep its exit code.
-+            if exit:
-+                try:
-+                    with _mark_broken_pipes(stdout):
-+                        _flush_stdout(stdout)
-+                except BrokenPipeError as ex:
-+                    if _came_from_stdout(ex):
-+                        _discard_pending_output(stdout, stdout_fd)
++            try:
++                with _mark_broken_pipes(stdout):
++                    _flush_stdout(stdout)
++            except BrokenPipeError:
++                _discard_pending_output(stdout)
 +            raise
-+
+ 
          if exit:
              sys.exit(retcode)
-         else:

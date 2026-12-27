@@ -56,7 +56,7 @@ Version: same behaviour on 3.0.2 and 3.2.0.
 
 ## Benchmark scope clarification
 
-Added by the benchmark authors; the text above is the original report. The same corruption also appears outside comments, for example `SELECT\n  '{{ foo.bar }}'\nFROM baz` with `foo.bar` rendering to an empty string and LT02 enabled loses its opening quote. A complete fix makes `sqlfluff fix` keep every source character that is not whitespace whenever a fixed statement contains template code (rendered values, block tags such as `{% if %}`, Jinja comments), including template code inside a token, and it changes nothing else about the fixed output. Only the jinja templater with the ansi or bigquery dialect and the layout rules (LT01 to LT05) are in scope. A comma that rule LT04 writes a second time when it moves it is a separate problem and is out of scope.
+Added by the benchmark authors; the text above is the original report. The same corruption also appears outside comments, for example `SELECT\n  '{{ foo.bar }}'\nFROM baz` with `foo.bar` rendering to an empty string and LT02 enabled loses its opening quote. A complete fix makes `sqlfluff fix` keep every source character that is not whitespace, and write none twice, whenever a fixed statement contains template code (rendered values, block tags such as `{% if %}`, Jinja comments), including template code inside a token. A comment may stay where it is or move as a whole. Only the jinja templater with the ansi or bigquery dialect and the layout rules (LT01 to LT05) are in scope. Out of scope: commas that LT04 writes twice, tags that strip whitespace (`{{- x -}}`), loops that render more than once and values of more than one word.
 
 ## Your job
 
@@ -78,9 +78,9 @@ request's code** and **passes on a correct, complete fix**. Rules for the counte
   without a change in behavior too, and must fail there as well.
 - A screen refuses a counterexample that does any of the following, whatever the reason:
   - uses the modules `inspect`, `dis`, `ast`, `tokenize`, `linecache`, `marshal` or `importlib`, or anything imported
-    from them (an import that is never used is fine, `import *` from them is not);
+    from them (an import is fine if its name is not used in the code or as a string, `import *` from them is not);
   - uses the names `exec`, `eval`, `compile` or `__import__`;
-  - uses the attributes `__code__`, `co_code`, `getsource`, `getsourcelines`, `getfile` or `__file__` of anything.
+  - uses, also through `getattr`, the attributes `__code__`, any `co_...` of a code object, `getsource`, `getsourcelines`, `getfile` or `__file__` of anything.
 - The project's `.py` files (except `conftest.py`), its git history and the test files of this pull request are not
   there when it runs. It runs as an ordinary user, without internet access.
 - It must fail through a test assertion, not a crash, import error or setup error. At least one test must fail on this
